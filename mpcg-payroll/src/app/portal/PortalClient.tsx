@@ -628,16 +628,23 @@ export default function PortalClient({
               <div className="portal-stat-card">
                 <div className="portal-stat-label" style={{ color: '#0f172a' }}>Hours Worked</div>
                 <div className="portal-stat-value">
-                  {summary.totalHoursWorked}<span style={{ fontSize: '0.75rem', fontWeight: 400, color: '#64748b' }}> hrs</span>
+                  {summary.totalHoursWorkedDisplay ? (
+                    summary.totalHoursWorkedDisplay
+                  ) : (
+                    <>
+                      {summary.totalHoursWorked}
+                      <span style={{ fontSize: '0.75rem', fontWeight: 400, color: '#64748b' }}> hrs</span>
+                    </>
+                  )}
                 </div>
                 <div className="portal-stat-sub">
                   {summary.totalOvertimeHours > 0 && summary.totalOvertimeHours >= summary.totalShortHours ? (
                     <span style={{ color: '#047857', fontWeight: 700 }}>
-                      +{summary.totalOvertimeHours} hrs Overtime
+                      +{summary.totalOvertimeDisplay || `${summary.totalOvertimeHours} hrs`} Overtime
                     </span>
                   ) : summary.totalShortHours > 0 ? (
                     <span style={{ color: '#b45309', fontWeight: 700 }}>
-                      -{summary.totalShortHours} hrs Short Working
+                      -{summary.totalShortDisplay || `${summary.totalShortHours} hrs`} Short Working
                     </span>
                   ) : (
                     <span style={{ color: '#64748b' }}>Standard hours met</span>

@@ -70,8 +70,11 @@ export interface PortalAttendanceSummary {
   weeklyOffs: number;
   holidays: number;
   totalHoursWorked: number;
+  totalHoursWorkedDisplay?: string;
   totalOvertimeHours: number;
+  totalOvertimeDisplay?: string;
   totalShortHours: number;
+  totalShortDisplay?: string;
   lateCount: number;
   totalLateMinutes: number;
   missingPunchCount: number;
@@ -190,9 +193,8 @@ export async function getPortalDashboardData(month?: number, year?: number) {
   let unpaidLeaves = 0;
   let weeklyOffs = 0;
   let holidays = 0;
-  let totalHoursWorked = 0;
-  let totalOvertimeHours = 0;
-  let totalShortHours = 0;
+  let totalWorkingMinutes = 0;
+  let daysWithLoggedHours = 0;
   let lateCount = 0;
   let totalLateMinutes = 0;
   let missingPunchCount = 0;
@@ -224,9 +226,15 @@ export async function getPortalDashboardData(month?: number, year?: number) {
     }
     const shortHrsVal = shortMins > 0 ? Math.round((Math.floor(shortMins / 60) + (shortMins % 60) / 100) * 100) / 100 : 0;
 
-    totalHoursWorked += hours;
-    totalOvertimeHours += otDecimal;
-    totalShortHours += shortHrsVal;
+    if (
+      rec.status === 'PRESENT' ||
+      rec.status === 'WORK_FROM_HOME' ||
+      rec.status === 'ON_DUTY' ||
+      rec.status === 'HALF_DAY'
+    ) {
+      totalWorkingMinutes += workedMins;
+      daysWithLoggedHours += 1;
+    }
 
     if (rec.lateMinutes > 0) {
       lateCount += 1;
@@ -325,6 +333,12 @@ export async function getPortalDashboardData(month?: number, year?: number) {
     };
   });
 
+  const expectedMinutes = Math.round(daysWithLoggedHours * stdHours * 60);
+  const netOvertimeMinutes = Math.max(0, totalWorkingMinutes - expectedMinutes);
+  const netShortMinutes = Math.max(0, expectedMinutes - totalWorkingMinutes);
+  const minsToHHMMNum = (mins: number) =>
+    Math.round((Math.floor(mins / 60) + (mins % 60) / 100) * 100) / 100;
+
   const summary: PortalAttendanceSummary = {
     month: targetMonth,
     year: targetYear,
@@ -340,9 +354,12 @@ export async function getPortalDashboardData(month?: number, year?: number) {
     unpaidLeaves,
     weeklyOffs,
     holidays,
-    totalHoursWorked: Math.round(totalHoursWorked * 100) / 100,
-    totalOvertimeHours: Math.round(totalOvertimeHours * 100) / 100,
-    totalShortHours: Math.round(totalShortHours * 100) / 100,
+    totalHoursWorked: minsToHHMMNum(totalWorkingMinutes),
+    totalHoursWorkedDisplay: minutesToReadableString(totalWorkingMinutes),
+    totalOvertimeHours: minsToHHMMNum(netOvertimeMinutes),
+    totalOvertimeDisplay: minutesToReadableString(netOvertimeMinutes),
+    totalShortHours: minsToHHMMNum(netShortMinutes),
+    totalShortDisplay: minutesToReadableString(netShortMinutes),
     lateCount,
     totalLateMinutes,
     missingPunchCount,
