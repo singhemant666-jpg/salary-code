@@ -2117,6 +2117,8 @@ export async function getPayrollData(month: number, year: number) {
     processedEmployees: payrolls.filter((p: { status: string }) => p.status !== 'DRAFT').length,
     pendingEmployees: payrolls.filter((p: { status: string }) => p.status === 'DRAFT').length,
     publishedCount: payrolls.filter((p: { status: string; isPublishedToPortal?: boolean }) => p.isPublishedToPortal === true).length,
+    allLateWaived: payrolls.length > 0 && payrolls.every((p: any) => Boolean(p.waiveLatePenaltyDeduction)),
+    allSuddenWaived: payrolls.length > 0 && payrolls.every((p: any) => Boolean(p.waiveSuddenLeaveDeduction)),
     grossSalary: payrolls.reduce((sum: number, p: { grossSalary: unknown }) => sum + Number(p.grossSalary), 0),
     totalDeductions: payrolls.reduce((sum: number, p: { totalDeduction: unknown }) => sum + Number(p.totalDeduction), 0),
     netSalary: payrolls.reduce((sum: number, p: { netSalary: unknown }) => sum + Number(p.netSalary), 0),
@@ -2454,6 +2456,111 @@ export async function hideSalarySlipsFromPortal(month: number, year: number): Pr
       message: error instanceof Error ? error.message : 'Failed to hide salary slips',
     };
   }
+}
+
+// ============================================================
+// Bulk Toggle Waive Late Coming / Sudden Leave for All Employees
+// ============================================================
+
+async function bulkTogglePenaltyWaive(
+  month: number,
+  year: number,
+  type: 'LATE' | 'SUDDEN',
+  waive: boolean
+): Promise<ActionResult> {
+  const session = await auth();
+  if (!session?.user) return { success: false, message: 'Unauthorized' };
+  if (!hasPermission(session.user, 'payroll.calculate')) {
+    return { success: false, message: 'Permission denied: You do not have permission to modify payroll.' };
+  }
+
+  try {
+    await ensureDatabaseSchemaSynced();
+
+    const payrolls = await prisma.monthlyPayroll.findMany({
+      where: { month, year },
+      select: { id: true, employeeId: true },
+    });
+
+    if (payrolls.length === 0) {
+      return { success: false, message: 'No payroll records found for this month. Please create the period first.' };
+    }
+
+    const reasonText = waive ? `Bulk waived by ${formatUserIdentity(session.user)}` : null;
+
+    if (type === 'LATE') {
+      await prisma.$executeRawUnsafe(
+        'UPDATE monthly_payroll SET waiveLatePenaltyDeduction = ?, waiveLatePenaltyReason = ? WHERE month = ? AND year = ?',
+        waive ? 1 : 0,
+        reasonText,
+        month,
+        year
+      );
+    } else {
+      await prisma.$executeRawUnsafe(
+        'UPDATE monthly_payroll SET waiveSuddenLeaveDeduction = ?, waiveSuddenLeaveReason = ? WHERE month = ? AND year = ?',
+        waive ? 1 : 0,
+        reasonText,
+        month,
+        year
+      );
+    }
+
+    let updatedCount = 0;
+    for (const p of payrolls) {
+      const res = await calculateEmployeePayrollInternal(
+        p.id,
+        type === 'LATE'
+          ? { waiveLatePenaltyDeduction: waive, waiveLatePenaltyReason: reasonText || undefined }
+          : { waiveSuddenLeaveDeduction: waive, waiveSuddenLeaveReason: reasonText || undefined }
+      );
+      if (res.success) updatedCount++;
+    }
+
+    const label = type === 'LATE' ? 'Late Coming Penalty' : 'Sudden Leave Penalty';
+    await createAuditLog({
+      userId: session.user.id,
+      userName: formatUserIdentity(session.user),
+      action: 'UPDATE',
+      entity: 'MonthlyPayroll',
+      entityId: `${year}-${month}`,
+      newValue: { type: label, waived: waive, employeesAffected: updatedCount },
+      reason: `${waive ? 'Waived' : 'Restored'} ${label} for all ${updatedCount} employees (${month}/${year})`,
+    });
+
+    try {
+      revalidatePath('/dashboard/payroll');
+      revalidatePath('/dashboard/reports');
+      revalidatePath('/dashboard/salary-slips');
+    } catch {}
+
+    return {
+      success: true,
+      message: `${waive ? 'Waived' : 'Restored'} ${label} for ${updatedCount} employees and recalculated payroll.`,
+    };
+  } catch (error) {
+    console.error(`bulkTogglePenaltyWaive (${type}) error:`, error);
+    return {
+      success: false,
+      message: error instanceof Error ? error.message : 'Failed to update penalty waiver',
+    };
+  }
+}
+
+export async function toggleAllLatePenaltyWaive(
+  month: number,
+  year: number,
+  waive: boolean
+): Promise<ActionResult> {
+  return bulkTogglePenaltyWaive(month, year, 'LATE', waive);
+}
+
+export async function toggleAllSuddenLeaveWaive(
+  month: number,
+  year: number,
+  waive: boolean
+): Promise<ActionResult> {
+  return bulkTogglePenaltyWaive(month, year, 'SUDDEN', waive);
 }
 
 // ============================================================

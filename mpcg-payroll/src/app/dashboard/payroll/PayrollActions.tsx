@@ -10,6 +10,8 @@ import {
   generateAllSalarySlips,
   publishSalarySlipsToPortal,
   hideSalarySlipsFromPortal,
+  toggleAllLatePenaltyWaive,
+  toggleAllSuddenLeaveWaive,
 } from '@/actions/payroll';
 import {
   Plus,
@@ -31,6 +33,8 @@ interface PayrollActionsProps {
   year: number;
   publishedCount?: number;
   totalCount?: number;
+  allLateWaived?: boolean;
+  allSuddenWaived?: boolean;
 }
 
 interface ToastNotification {
@@ -52,6 +56,8 @@ export default function PayrollActions({
   year,
   publishedCount = 0,
   totalCount = 0,
+  allLateWaived = false,
+  allSuddenWaived = false,
 }: PayrollActionsProps) {
   const router = useRouter();
   const [mounted, setMounted] = useState(false);
@@ -96,6 +102,12 @@ export default function PayrollActions({
         case 'hide':
           result = await hideSalarySlipsFromPortal(month, year);
           break;
+        case 'waive_late':
+          result = await toggleAllLatePenaltyWaive(month, year, !allLateWaived);
+          break;
+        case 'waive_sudden':
+          result = await toggleAllSuddenLeaveWaive(month, year, !allSuddenWaived);
+          break;
       }
 
       if (result) {
@@ -120,6 +132,38 @@ export default function PayrollActions({
   };
 
   const handleAction = (action: string) => {
+    if (action === 'waive_late') {
+      const nextState = !allLateWaived;
+      setConfirmDialog({
+        title: nextState ? 'Waive All Late Coming Penalties' : 'Restore All Late Coming Penalties',
+        description: nextState
+          ? `This will waive Late Coming deductions for ALL employees in ${month}/${year} and recalculate their net salary.`
+          : `This will restore Late Coming deductions for ALL employees in ${month}/${year} and recalculate their net salary.`,
+        confirmText: nextState ? 'Waive All Late' : 'Restore All Late',
+        confirmAction: async () => {
+          setConfirmDialog(null);
+          await executeAction('waive_late');
+        },
+      });
+      return;
+    }
+
+    if (action === 'waive_sudden') {
+      const nextState = !allSuddenWaived;
+      setConfirmDialog({
+        title: nextState ? 'Waive All Sudden Leave Penalties' : 'Restore All Sudden Leave Penalties',
+        description: nextState
+          ? `This will waive Sudden Leave deductions for ALL employees in ${month}/${year} and recalculate their net salary.`
+          : `This will restore Sudden Leave deductions for ALL employees in ${month}/${year} and recalculate their net salary.`,
+        confirmText: nextState ? 'Waive All Sudden' : 'Restore All Sudden',
+        confirmAction: async () => {
+          setConfirmDialog(null);
+          await executeAction('waive_sudden');
+        },
+      });
+      return;
+    }
+
     if (action === 'approve') {
       setConfirmDialog({
         title: 'Approve All Payrolls',
@@ -523,6 +567,105 @@ export default function PayrollActions({
           <FileSpreadsheet size={14} />
           Export Excel
         </a>
+
+        {/* Separate Bulk Waive Toggles: Late Coming & Sudden Leave */}
+        <button
+          type="button"
+          role="switch"
+          aria-checked={allLateWaived}
+          onClick={() => handleAction('waive_late')}
+          disabled={!!loading || totalCount === 0}
+          className="btn btn-sm"
+          style={{
+            background: allLateWaived ? 'rgba(16, 185, 129, 0.16)' : 'rgba(30, 41, 59, 0.75)',
+            color: allLateWaived ? '#34d399' : '#cbd5e1',
+            border: allLateWaived ? '1px solid rgba(52, 211, 153, 0.45)' : '1px solid rgba(148, 163, 184, 0.25)',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '8px',
+            fontWeight: 600,
+          }}
+          title="Toggle waiving Late Coming deductions for all employees this month"
+        >
+          {loading === 'waive_late' ? (
+            <Loader2 size={13} className="spin" />
+          ) : (
+            <span
+              style={{
+                width: '28px',
+                height: '16px',
+                borderRadius: '999px',
+                background: allLateWaived ? '#10b981' : '#475569',
+                position: 'relative',
+                display: 'inline-block',
+                transition: 'background 0.2s',
+              }}
+            >
+              <span
+                style={{
+                  position: 'absolute',
+                  top: '2px',
+                  left: allLateWaived ? '14px' : '2px',
+                  width: '12px',
+                  height: '12px',
+                  borderRadius: '50%',
+                  background: '#ffffff',
+                  transition: 'left 0.2s',
+                }}
+              />
+            </span>
+          )}
+          <span>{loading === 'waive_late' ? 'Updating Late...' : 'Waive All Late'}</span>
+        </button>
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={allSuddenWaived}
+          onClick={() => handleAction('waive_sudden')}
+          disabled={!!loading || totalCount === 0}
+          className="btn btn-sm"
+          style={{
+            background: allSuddenWaived ? 'rgba(16, 185, 129, 0.16)' : 'rgba(30, 41, 59, 0.75)',
+            color: allSuddenWaived ? '#34d399' : '#cbd5e1',
+            border: allSuddenWaived ? '1px solid rgba(52, 211, 153, 0.45)' : '1px solid rgba(148, 163, 184, 0.25)',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '8px',
+            fontWeight: 600,
+          }}
+          title="Toggle waiving Sudden Leave deductions for all employees this month"
+        >
+          {loading === 'waive_sudden' ? (
+            <Loader2 size={13} className="spin" />
+          ) : (
+            <span
+              style={{
+                width: '28px',
+                height: '16px',
+                borderRadius: '999px',
+                background: allSuddenWaived ? '#10b981' : '#475569',
+                position: 'relative',
+                display: 'inline-block',
+                transition: 'background 0.2s',
+              }}
+            >
+              <span
+                style={{
+                  position: 'absolute',
+                  top: '2px',
+                  left: allSuddenWaived ? '14px' : '2px',
+                  width: '12px',
+                  height: '12px',
+                  borderRadius: '50%',
+                  background: '#ffffff',
+                  transition: 'left 0.2s',
+                }}
+              />
+            </span>
+          )}
+          <span>{loading === 'waive_sudden' ? 'Updating Sudden...' : 'Waive All Sudden Leave'}</span>
+        </button>
       </div>
 
       {/* Render Floating Toast (no background blur/dimming) */}

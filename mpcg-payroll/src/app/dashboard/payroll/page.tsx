@@ -39,6 +39,8 @@ export default async function PayrollPage({
           year={year}
           publishedCount={stats.publishedCount || 0}
           totalCount={stats.totalEmployees || 0}
+          allLateWaived={Boolean(stats.allLateWaived)}
+          allSuddenWaived={Boolean(stats.allSuddenWaived)}
         />
       </div>
 
