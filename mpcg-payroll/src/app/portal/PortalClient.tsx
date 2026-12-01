@@ -179,7 +179,7 @@ export default function PortalClient({
         url.searchParams.set('tab', savedTab);
         window.history.replaceState({}, '', url.toString());
       }
-    } catch {}
+    } catch { }
   }, []);
 
   const handleTabChange = (tab: 'attendance' | 'leaves' | 'slips' | 'notices') => {
@@ -189,7 +189,7 @@ export default function PortalClient({
       const url = new URL(window.location.href);
       url.searchParams.set('tab', tab);
       window.history.replaceState({}, '', url.toString());
-    } catch {}
+    } catch { }
   };
 
   useEffect(() => {
@@ -203,7 +203,7 @@ export default function PortalClient({
 
   useEffect(() => {
     if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js').catch(() => {});
+      navigator.serviceWorker.register('/sw.js').catch(() => { });
     }
   }, []);
 
@@ -232,7 +232,7 @@ export default function PortalClient({
       url.searchParams.set('month', String(m));
       url.searchParams.set('year', String(y));
       window.history.replaceState({}, '', url.toString());
-    } catch {}
+    } catch { }
     startTransition(async () => {
       const data = await getPortalDashboardData(m, y);
       if (data.authenticated) {
@@ -321,7 +321,7 @@ export default function PortalClient({
     if (confirm('Are you sure you want to sign out of the Employee Portal?')) {
       try {
         localStorage.removeItem('mpcg_portal_active_tab');
-      } catch {}
+      } catch { }
       await logoutPortal();
       window.location.href = '/portal';
     }
@@ -665,8 +665,8 @@ export default function PortalClient({
                   {(summary.missingPunchCount || 0) > 0
                     ? `${summary.missingPunchCount} missing punch${summary.missingPunchCount > 1 ? 'es' : ''} (${summary.totalLateMinutes}m late)`
                     : summary.totalLateMinutes > 0
-                    ? `${summary.totalLateMinutes} total mins late`
-                    : 'All punches complete'}
+                      ? `${summary.totalLateMinutes} total mins late`
+                      : 'All punches complete'}
                 </div>
               </div>
             </div>
@@ -824,8 +824,8 @@ export default function PortalClient({
                                 ? day.firstIn && !day.lastOut
                                   ? `Pending punch of today (Logged in at ${formatPunchTimeString(day.firstIn)} · Shift in progress)`
                                   : day.remarks && (day.remarks.toLowerCase().includes('missing punch') || day.remarks.toLowerCase().includes('out punch missing'))
-                                  ? `Pending punch of today · Shift in progress`
-                                  : day.remarks ? day.remarks.replace(/unpaid leave/gi, 'Applied Leave') : 'Pending punch of today'
+                                    ? `Pending punch of today · Shift in progress`
+                                    : day.remarks ? day.remarks.replace(/unpaid leave/gi, 'Applied Leave') : 'Pending punch of today'
                                 : day.remarks ? day.remarks.replace(/unpaid leave/gi, 'Applied Leave') : ''}
                             </span>
                           </div>
