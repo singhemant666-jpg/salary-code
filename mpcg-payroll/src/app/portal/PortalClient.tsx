@@ -298,14 +298,12 @@ export default function PortalClient({
     };
   }, [selectedMonth, selectedYear]);
 
-  // Optional manual quick-refresh from period bar
+  // Optional manual quick-refresh from period bar (syncs selected month from Realsoft Cloud)
   const handleManualRefresh = async () => {
     if (isSyncing) return;
     setIsSyncing(true);
     try {
-      if (summary.isCurrentMonth) {
-        await syncPortalRealtimeCloud(selectedMonth, selectedYear);
-      }
+      await syncPortalRealtimeCloud(selectedMonth, selectedYear);
       const data = await getPortalDashboardData(selectedMonth, selectedYear);
       if (data.authenticated) {
         setSummary(data.summary);
