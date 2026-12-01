@@ -109,10 +109,26 @@ function getLeaveDuration(leave: LeaveItem): { label: string; days: number; isHa
   return { label: diffDays === 1 ? '1 Day' : `${diffDays} Days`, days: diffDays, isHalf: false };
 }
 
-// Helper: Format unified date range
-function formatDatesUnified(fromStr: string, toStr: string): string {
-  if (fromStr === toStr) return fromStr;
-  return `${fromStr} – ${toStr}`;
+// Helper: Get short weekday name in UTC (e.g. "Mon", "Tue")
+function getWeekdayShort(raw?: string): string {
+  if (!raw) return '';
+  try {
+    const d = new Date(raw);
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
+  } catch {
+    return '';
+  }
+}
+
+// Helper: Format unified date range with weekday
+function formatDatesUnified(fromStr: string, toStr: string, fromRaw?: string, toRaw?: string): string {
+  const fromDay = getWeekdayShort(fromRaw);
+  const toDay = getWeekdayShort(toRaw);
+  const fromFormatted = fromDay ? `${fromStr} (${fromDay})` : fromStr;
+  if (fromStr === toStr) return fromFormatted;
+  const toFormatted = toDay ? `${toStr} (${toDay})` : toStr;
+  return `${fromFormatted} – ${toFormatted}`;
 }
 
 // Helper: Format clean short Title Case names (e.g. KHUSHBOO AMAR VIRA -> Khushboo Vira)
@@ -127,17 +143,23 @@ function formatShortName(fullName: string): string {
   return `${first} ${last}`;
 }
 
-// Helper: Format application date cleanly (e.g. "03 Nov 2026")
+// Helper: Format application date cleanly (e.g. "03 Nov 2026 (Tue)")
 function formatAppliedDate(isoString: string): string {
   if (!isoString) return '';
   try {
     const d = new Date(isoString);
     if (isNaN(d.getTime())) return '';
-    return d.toLocaleDateString('en-GB', {
+    const datePart = d.toLocaleDateString('en-GB', {
       day: '2-digit',
       month: 'short',
       year: 'numeric',
+      timeZone: 'Asia/Kolkata',
     });
+    const dayPart = d.toLocaleDateString('en-US', {
+      weekday: 'short',
+      timeZone: 'Asia/Kolkata',
+    });
+    return `${datePart} (${dayPart})`;
   } catch {
     return '';
   }
@@ -2066,7 +2088,7 @@ export default function LeavesClient({ initialLeaves, employees }: LeavesClientP
               paginatedLeaves.map((leave) => {
                 const isLeaveSudden = isSudden(leave);
                 const duration = getLeaveDuration(leave);
-                const datesUnified = formatDatesUnified(leave.fromDateStr, leave.toDateStr);
+                const datesUnified = formatDatesUnified(leave.fromDateStr, leave.toDateStr, leave.fromDateRaw, leave.toDateRaw);
 
                 const clashes = clashMap.get(leave.id) || [];
 
