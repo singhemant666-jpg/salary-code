@@ -122,7 +122,10 @@ function getWeekdayShort(raw?: string): string {
 }
 
 // Helper: Generate list of all individual days in a leave range (for multi-day display)
-function getLeaveDaysList(fromRaw?: string, toRaw?: string): Array<{ dateLabel: string; weekday: string; isSunday: boolean }> {
+function getLeaveDaysList(
+  fromRaw?: string,
+  toRaw?: string
+): Array<{ dateLabel: string; weekday: string; isSunday: boolean; isSaturday: boolean }> {
   if (!fromRaw || !toRaw) return [];
   try {
     const start = new Date(fromRaw);
@@ -133,17 +136,19 @@ function getLeaveDaysList(fromRaw?: string, toRaw?: string): Array<{ dateLabel: 
     const endUtc = Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate());
     if (endUtc <= startUtc) return [];
 
-    const days: Array<{ dateLabel: string; weekday: string; isSunday: boolean }> = [];
+    const days: Array<{ dateLabel: string; weekday: string; isSunday: boolean; isSaturday: boolean }> = [];
     const maxDays = 31;
     let cur = startUtc;
     while (cur <= endUtc && days.length < maxDays) {
       const d = new Date(cur);
       const dateLabel = d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', timeZone: 'UTC' });
       const weekday = d.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
+      const dayOfWeek = d.getUTCDay();
       days.push({
         dateLabel,
         weekday,
-        isSunday: d.getUTCDay() === 0,
+        isSunday: dayOfWeek === 0,
+        isSaturday: dayOfWeek === 6,
       });
       cur += 24 * 60 * 60 * 1000;
     }
@@ -2244,26 +2249,39 @@ export default function LeavesClient({ initialLeaves, employees }: LeavesClientP
                             maxWidth: '280px',
                           }}
                         >
-                          {multiDaysList.map((dayItem, idx) => (
-                            <span
-                              key={idx}
-                              style={{
-                                fontSize: '0.68rem',
-                                fontWeight: 600,
-                                padding: '0.1rem 0.38rem',
-                                borderRadius: '0.3rem',
-                                background: dayItem.isSunday
-                                  ? 'rgba(245, 158, 11, 0.14)'
-                                  : 'rgba(6, 182, 212, 0.1)',
-                                color: dayItem.isSunday ? '#fbbf24' : '#38bdf8',
-                                border: dayItem.isSunday
-                                  ? '1px solid rgba(245, 158, 11, 0.28)'
-                                  : '1px solid rgba(6, 182, 212, 0.22)',
-                              }}
-                            >
-                              {dayItem.dateLabel} ({dayItem.weekday})
-                            </span>
-                          ))}
+                          {multiDaysList.map((dayItem, idx) => {
+                            const bg = dayItem.isSaturday
+                              ? 'rgba(239, 68, 68, 0.14)'
+                              : dayItem.isSunday
+                                ? 'rgba(245, 158, 11, 0.14)'
+                                : 'rgba(6, 182, 212, 0.1)';
+                            const color = dayItem.isSaturday
+                              ? '#f87171'
+                              : dayItem.isSunday
+                                ? '#fbbf24'
+                                : '#38bdf8';
+                            const border = dayItem.isSaturday
+                              ? '1px solid rgba(239, 68, 68, 0.32)'
+                              : dayItem.isSunday
+                                ? '1px solid rgba(245, 158, 11, 0.28)'
+                                : '1px solid rgba(6, 182, 212, 0.22)';
+                            return (
+                              <span
+                                key={idx}
+                                style={{
+                                  fontSize: '0.68rem',
+                                  fontWeight: 600,
+                                  padding: '0.1rem 0.38rem',
+                                  borderRadius: '0.3rem',
+                                  background: bg,
+                                  color,
+                                  border,
+                                }}
+                              >
+                                {dayItem.dateLabel} ({dayItem.weekday})
+                              </span>
+                            );
+                          })}
                         </div>
                       )}
                       <div style={{ marginTop: '0.25rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
