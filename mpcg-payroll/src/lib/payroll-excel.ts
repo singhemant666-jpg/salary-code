@@ -1,16 +1,9 @@
 import * as XLSX from 'xlsx';
 import { getMonthName, formatDateDDMMYYYY } from '@/lib/currency-utils';
 
-function minutesToHHMMNumber(totalMins: number): number {
-  if (!totalMins || totalMins <= 0) return 0;
-  const h = Math.floor(totalMins / 60);
-  const m = totalMins % 60;
-  return Number((h + m / 100).toFixed(2));
-}
-
-function decimalHoursToHHMMNumber(decimalHours: number): number {
+function decimalHoursToTotalMinutes(decimalHours: number): number {
   if (!decimalHours || decimalHours <= 0) return 0;
-  return minutesToHHMMNumber(Math.round(decimalHours * 60));
+  return Math.round(decimalHours * 60);
 }
 
 export interface ExportPayrollExcelOptions {
@@ -73,9 +66,9 @@ export function generatePayrollExcelReport({
     'Late Incidents',
     'Sudden Leave Days',
     'Sandwiched Offs',
-    'Total Worked Hrs',
-    'Short Hours',
-    'Overtime Hours',
+    'Total Worked (Mins)',
+    'Short Hours (Mins)',
+    'Overtime (Mins)',
     // Earnings
     'Basic Salary (₹)',
     'Overtime Pay (₹)',
@@ -242,9 +235,9 @@ export function generatePayrollExcelReport({
       lateCount,
       suddenDays,
       sandwich,
-      decimalHoursToHHMMNumber(totalHrs),
-      decimalHoursToHHMMNumber(shortHrs),
-      decimalHoursToHHMMNumber(otHrs),
+      decimalHoursToTotalMinutes(totalHrs),
+      decimalHoursToTotalMinutes(shortHrs),
+      decimalHoursToTotalMinutes(otHrs),
       // Earnings
       basic,
       otPay,
@@ -296,9 +289,9 @@ export function generatePayrollExcelReport({
     totLateIncidents,
     totSuddenLeaveDays,
     '',
-    minutesToHHMMNumber(totWorkedMinutes),
-    minutesToHHMMNumber(totShortMinutes),
-    minutesToHHMMNumber(totOvertimeMinutes),
+    totWorkedMinutes,
+    totShortMinutes,
+    totOvertimeMinutes,
     // Earnings Totals
     Math.round(totBasic * 100) / 100,
     Math.round(totOvertimePay * 100) / 100,
