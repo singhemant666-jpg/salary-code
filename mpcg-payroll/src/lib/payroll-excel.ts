@@ -1,10 +1,17 @@
 import * as XLSX from 'xlsx';
-import {
-  getMonthName,
-  formatDateDDMMYYYY,
-  decimalHoursToReadableString,
-  minutesToReadableString,
-} from '@/lib/currency-utils';
+import { getMonthName, formatDateDDMMYYYY } from '@/lib/currency-utils';
+
+function minutesToHHMMNumber(totalMins: number): number {
+  if (!totalMins || totalMins <= 0) return 0;
+  const h = Math.floor(totalMins / 60);
+  const m = totalMins % 60;
+  return Number((h + m / 100).toFixed(2));
+}
+
+function decimalHoursToHHMMNumber(decimalHours: number): number {
+  if (!decimalHours || decimalHours <= 0) return 0;
+  return minutesToHHMMNumber(Math.round(decimalHours * 60));
+}
 
 export interface ExportPayrollExcelOptions {
   month: number;
@@ -235,9 +242,9 @@ export function generatePayrollExcelReport({
       lateCount,
       suddenDays,
       sandwich,
-      totalHrs > 0 ? decimalHoursToReadableString(totalHrs) : '0h 00m',
-      shortHrs > 0 ? decimalHoursToReadableString(shortHrs) : '0h 00m',
-      otHrs > 0 ? decimalHoursToReadableString(otHrs) : '0h 00m',
+      decimalHoursToHHMMNumber(totalHrs),
+      decimalHoursToHHMMNumber(shortHrs),
+      decimalHoursToHHMMNumber(otHrs),
       // Earnings
       basic,
       otPay,
@@ -289,9 +296,9 @@ export function generatePayrollExcelReport({
     totLateIncidents,
     totSuddenLeaveDays,
     '',
-    minutesToReadableString(totWorkedMinutes),
-    minutesToReadableString(totShortMinutes),
-    minutesToReadableString(totOvertimeMinutes),
+    minutesToHHMMNumber(totWorkedMinutes),
+    minutesToHHMMNumber(totShortMinutes),
+    minutesToHHMMNumber(totOvertimeMinutes),
     // Earnings Totals
     Math.round(totBasic * 100) / 100,
     Math.round(totOvertimePay * 100) / 100,
