@@ -121,6 +121,38 @@ function getWeekdayShort(raw?: string): string {
   }
 }
 
+// Helper: Generate list of all individual days in a leave range (for multi-day display)
+function getLeaveDaysList(fromRaw?: string, toRaw?: string): Array<{ dateLabel: string; weekday: string; isSunday: boolean }> {
+  if (!fromRaw || !toRaw) return [];
+  try {
+    const start = new Date(fromRaw);
+    const end = new Date(toRaw);
+    if (isNaN(start.getTime()) || isNaN(end.getTime())) return [];
+
+    const startUtc = Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate());
+    const endUtc = Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate());
+    if (endUtc <= startUtc) return [];
+
+    const days: Array<{ dateLabel: string; weekday: string; isSunday: boolean }> = [];
+    const maxDays = 31;
+    let cur = startUtc;
+    while (cur <= endUtc && days.length < maxDays) {
+      const d = new Date(cur);
+      const dateLabel = d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', timeZone: 'UTC' });
+      const weekday = d.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
+      days.push({
+        dateLabel,
+        weekday,
+        isSunday: d.getUTCDay() === 0,
+      });
+      cur += 24 * 60 * 60 * 1000;
+    }
+    return days;
+  } catch {
+    return [];
+  }
+}
+
 // Helper: Format unified date range with weekday
 function formatDatesUnified(fromStr: string, toStr: string, fromRaw?: string, toRaw?: string): string {
   const fromDay = getWeekdayShort(fromRaw);
@@ -1887,14 +1919,14 @@ export default function LeavesClient({ initialLeaves, employees }: LeavesClientP
 
         {/* Row 2: Status Filter Segmented Buttons & Active Pills */}
         <div className="leave-filter-sep"
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: '0.65rem',
-          paddingTop: '0.5rem',
-        }}>
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '0.65rem',
+            paddingTop: '0.5rem',
+          }}>
           {/* Status Buttons */}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', alignItems: 'center' }}>
             <span className="leave-status-title">
@@ -2089,6 +2121,9 @@ export default function LeavesClient({ initialLeaves, employees }: LeavesClientP
                 const isLeaveSudden = isSudden(leave);
                 const duration = getLeaveDuration(leave);
                 const datesUnified = formatDatesUnified(leave.fromDateStr, leave.toDateStr, leave.fromDateRaw, leave.toDateRaw);
+                const multiDaysList = leave.fromDateStr !== leave.toDateStr
+                  ? getLeaveDaysList(leave.fromDateRaw, leave.toDateRaw)
+                  : [];
 
                 const clashes = clashMap.get(leave.id) || [];
 
@@ -2199,6 +2234,38 @@ export default function LeavesClient({ initialLeaves, employees }: LeavesClientP
                         <Calendar size={13} style={{ color: '#06b6d4', flexShrink: 0 }} />
                         <span>{datesUnified}</span>
                       </div>
+                      {multiDaysList.length > 1 && (
+                        <div
+                          style={{
+                            marginTop: '0.25rem',
+                            display: 'flex',
+                            flexWrap: 'wrap',
+                            gap: '0.25rem',
+                            maxWidth: '280px',
+                          }}
+                        >
+                          {multiDaysList.map((dayItem, idx) => (
+                            <span
+                              key={idx}
+                              style={{
+                                fontSize: '0.68rem',
+                                fontWeight: 600,
+                                padding: '0.1rem 0.38rem',
+                                borderRadius: '0.3rem',
+                                background: dayItem.isSunday
+                                  ? 'rgba(245, 158, 11, 0.14)'
+                                  : 'rgba(6, 182, 212, 0.1)',
+                                color: dayItem.isSunday ? '#fbbf24' : '#38bdf8',
+                                border: dayItem.isSunday
+                                  ? '1px solid rgba(245, 158, 11, 0.28)'
+                                  : '1px solid rgba(6, 182, 212, 0.22)',
+                              }}
+                            >
+                              {dayItem.dateLabel} ({dayItem.weekday})
+                            </span>
+                          ))}
+                        </div>
+                      )}
                       <div style={{ marginTop: '0.25rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
                         <span className={duration.isHalf ? 'leave-duration-badge-half' : 'leave-duration-badge-full'}>
                           {duration.label}
