@@ -680,80 +680,98 @@ Managed internally by clinic management.`;
                 <div className="clash-section-label-red">
                   <span>Overlapping Staff on Leave ({clashes.length})</span>
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '0.5rem' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '0.6rem' }}>
                   {clashes.map((clash) => {
                     const clashSkills = parseClinicalSkills(clash.clinicalSkills);
                     return (
                       <div
                         key={clash.id}
                         className={clash.isSameDepartment ? 'clash-emp-card-same-dept' : 'clash-emp-card'}
+                        style={{ flexDirection: 'column', alignItems: 'stretch', gap: '0.5rem' }}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                          <div
-                            style={{
-                              width: '32px',
-                              height: '32px',
-                              borderRadius: '50%',
-                              background: getAvatarBg(clash.employeeName),
-                              color: '#ffffff',
-                              fontWeight: 700,
-                              fontSize: '0.78rem',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              flexShrink: 0,
-                            }}
-                          >
-                            {getInitials(clash.employeeName)}
-                          </div>
-                          <div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                              <span className="clash-emp-name">{clash.employeeName}</span>
-                              {clash.isSameDepartment && (
-                                <span className="clash-same-dept-pill">SAME DEPT</span>
-                              )}
+                        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '0.6rem' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', minWidth: 0, flex: 1 }}>
+                            <div
+                              style={{
+                                width: '32px',
+                                height: '32px',
+                                borderRadius: '50%',
+                                background: getAvatarBg(clash.employeeName),
+                                color: '#ffffff',
+                                fontWeight: 700,
+                                fontSize: '0.78rem',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                flexShrink: 0,
+                              }}
+                            >
+                              {getInitials(clash.employeeName)}
                             </div>
-                            <div className="clash-emp-meta">
-                              <span>{clash.employeeId}</span>
-                              <span>•</span>
-                              <span>{clash.department || 'Physiotherapy'}</span>
-                              {clash.shiftStartTime && (
-                                <>
-                                  <span>•</span>
-                                  <span className="clash-shift-text">
-                                    Shift: {clash.shiftStartTime} - {clash.shiftEndTime || '18:00'}
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+                                <span className="clash-emp-name">{clash.employeeName}</span>
+                                {clash.isSameDepartment && (
+                                  <span className="clash-same-dept-pill" style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>
+                                    SAME DEPT
                                   </span>
-                                </>
-                              )}
-                            </div>
-                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '3px', marginTop: '3px' }}>
-                              {clashSkills.length > 0 ? (
-                                clashSkills.map((sk) => (
-                                  <span key={sk} className="clash-skill-pill">
-                                    ⚡ {sk}
-                                  </span>
-                                ))
-                              ) : (
-                                <span style={{ fontSize: '0.66rem', color: 'var(--text-muted)' }}>
-                                  No specific skills assigned
-                                </span>
-                              )}
+                                )}
+                              </div>
+                              <div
+                                className="clash-emp-meta"
+                                style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 6px', marginTop: '2px' }}
+                              >
+                                <span style={{ whiteSpace: 'nowrap' }}>{clash.employeeId}</span>
+                                <span>•</span>
+                                <span style={{ whiteSpace: 'nowrap' }}>{clash.department || 'Physiotherapy'}</span>
+                                {clash.shiftStartTime && (
+                                  <>
+                                    <span>•</span>
+                                    <span className="clash-shift-text" style={{ whiteSpace: 'nowrap' }}>
+                                      Shift: {clash.shiftStartTime} - {clash.shiftEndTime || '18:00'}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
                             </div>
                           </div>
+
+                          <span className="clash-status-pill clash-status-approved" style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>
+                            {clash.status}
+                          </span>
                         </div>
 
-                        <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                          <div className="clash-emp-date-clash">
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            flexWrap: 'wrap',
+                            gap: '0.4rem',
+                            paddingTop: '0.35rem',
+                            borderTop: '1px dashed rgba(148, 163, 184, 0.25)',
+                          }}
+                        >
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '3px' }}>
+                            {clashSkills.length > 0 ? (
+                              clashSkills.map((sk) => (
+                                <span key={sk} className="clash-skill-pill">
+                                  ⚡ {sk}
+                                </span>
+                              ))
+                            ) : (
+                              <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                                No specific skills assigned
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="clash-emp-date-clash" style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>
                             <Calendar size={11} color="#ef4444" style={{ flexShrink: 0 }} />
                             <span>
                               {clash.fromDateStr === clash.toDateStr
                                 ? clash.fromDateStr
                                 : `${clash.fromDateStr} – ${clash.toDateStr}`}
-                            </span>
-                          </div>
-                          <div style={{ marginTop: '2px' }}>
-                            <span className="clash-status-pill clash-status-approved">
-                              {clash.status}
                             </span>
                           </div>
                         </div>
