@@ -1,5 +1,10 @@
 import * as XLSX from 'xlsx';
-import { getMonthName, formatDateDDMMYYYY } from '@/lib/currency-utils';
+import {
+  getMonthName,
+  formatDateDDMMYYYY,
+  decimalHoursToReadableString,
+  minutesToReadableString,
+} from '@/lib/currency-utils';
 
 export interface ExportPayrollExcelOptions {
   month: number;
@@ -105,7 +110,9 @@ export function generatePayrollExcelReport({
   let totMissingPunchDays = 0;
   let totLateIncidents = 0;
   let totSuddenLeaveDays = 0;
-  let totOvertimeHours = 0;
+  let totWorkedMinutes = 0;
+  let totShortMinutes = 0;
+  let totOvertimeMinutes = 0;
   let totBasic = 0;
   let totOvertimePay = 0;
   let totIncentive = 0;
@@ -187,7 +194,9 @@ export function generatePayrollExcelReport({
     totMissingPunchDays += missingPunch;
     totLateIncidents += lateCount;
     totSuddenLeaveDays += suddenDays;
-    totOvertimeHours += otHrs;
+    totWorkedMinutes += totalHrs > 0 ? Math.round(totalHrs * 60) : 0;
+    totShortMinutes += shortHrs > 0 ? Math.round(shortHrs * 60) : 0;
+    totOvertimeMinutes += otHrs > 0 ? Math.round(otHrs * 60) : 0;
     totBasic += basic;
     totOvertimePay += otPay;
     totIncentive += incentive;
@@ -226,9 +235,9 @@ export function generatePayrollExcelReport({
       lateCount,
       suddenDays,
       sandwich,
-      totalHrs,
-      shortHrs,
-      otHrs,
+      totalHrs > 0 ? decimalHoursToReadableString(totalHrs) : '0h 00m',
+      shortHrs > 0 ? decimalHoursToReadableString(shortHrs) : '0h 00m',
+      otHrs > 0 ? decimalHoursToReadableString(otHrs) : '0h 00m',
       // Earnings
       basic,
       otPay,
@@ -280,9 +289,9 @@ export function generatePayrollExcelReport({
     totLateIncidents,
     totSuddenLeaveDays,
     '',
-    '',
-    '',
-    Math.round(totOvertimeHours * 100) / 100,
+    minutesToReadableString(totWorkedMinutes),
+    minutesToReadableString(totShortMinutes),
+    minutesToReadableString(totOvertimeMinutes),
     // Earnings Totals
     Math.round(totBasic * 100) / 100,
     Math.round(totOvertimePay * 100) / 100,
