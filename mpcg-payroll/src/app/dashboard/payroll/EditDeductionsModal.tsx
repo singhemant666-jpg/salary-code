@@ -757,8 +757,8 @@ export default function EditDeductionsModal({ payroll, leaveBalance }: EditDeduc
                     {isProfileMissingPunchDisabled
                       ? '✓ Employee profile has Missing Punch rule turned OFF (Exempt)'
                       : waiveMissingPunch
-                      ? '✓ Missing punch deduction waived'
-                      : `Auto missing punch deduction (${formatINR(currentMissingPunchDeduction)})`}
+                        ? '✓ Missing punch deduction waived'
+                        : `Auto missing punch deduction (${formatINR(currentMissingPunchDeduction)})`}
                   </span>
                 </div>
                 {waiveMissingPunch && (
