@@ -68,7 +68,8 @@ function computeLeaveBalance(
     .reduce((s: number, p: any) => s + Number(p.paidLeaveAdjustment || 0), 0);
 
   const usedThisYear = payrollUsedThisYear + openingPaidLeavesUsed;
-  const remainingAnnual = Math.max(0, annualTotal - usedThisYear);
+  const eligibleQuota = tenureMonths < 6 ? 0 : (tenureMonths < 12 ? 3 : 6);
+  const remainingAnnual = Math.max(0, eligibleQuota - usedThisYear);
 
   let blockNumber = 0;
   let periodLabel = 'Months 1–6 (Probation)';
@@ -80,11 +81,11 @@ function computeLeaveBalance(
     maxForThisMonth = 0;
   } else if (tenureMonths >= 6 && tenureMonths < 12) {
     blockNumber = 1;
-    periodLabel = 'Months 7–12';
+    periodLabel = 'Months 7–12 (3 Eligible)';
     maxForThisMonth = remainingAnnual;
   } else {
     blockNumber = 2;
-    periodLabel = 'Year 1+ Completed';
+    periodLabel = '12+ Months (All 6 Eligible)';
     maxForThisMonth = remainingAnnual;
   }
 

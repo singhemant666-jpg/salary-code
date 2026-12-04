@@ -1807,26 +1807,27 @@ export async function getPaidLeaveBalance(
     .reduce((sum: number, p: any) => sum + Number(p.paidLeaveAdjustment || 0), 0);
 
   const usedThisYear = payrollUsedThisYear + openingPaidLeavesUsed;
-  const remainingAnnual = Math.max(0, annualTotal - usedThisYear);
+  const eligibleQuota = tenureMonths < 6 ? 0 : (tenureMonths < 12 ? 3 : 6);
+  const remainingAnnual = Math.max(0, eligibleQuota - usedThisYear);
 
   let blockNumber = 0;
   let periodLabel = 'Months 1–6 (Probation)';
   let maxForThisMonth = 0;
 
   if (tenureMonths < 6) {
-    // Block 0: Probation (Months 1–6) — 0 leaves available during probation
+    // Block 0: Probation (Months 1–6) — 0 leaves eligible
     blockNumber = 0;
     periodLabel = 'Months 1–6 (Probation)';
     maxForThisMonth = 0;
   } else if (tenureMonths >= 6 && tenureMonths < 12) {
-    // Block 1: Months 7–12 — 6 annual paid leaves unlocked
+    // Block 1: Months 7–12 — first 3 paid leaves eligible (remaining 3 unlock after 12 months)
     blockNumber = 1;
-    periodLabel = 'Months 7–12';
+    periodLabel = 'Months 7–12 (3 Eligible)';
     maxForThisMonth = remainingAnnual;
   } else {
-    // Block 2+: 1+ Year Completed — 6 total leaves per year
+    // Block 2+: 12+ Months Completed — all 6 paid leaves eligible
     blockNumber = 2;
-    periodLabel = 'Year 1+ Completed';
+    periodLabel = '12+ Months (All 6 Eligible)';
     maxForThisMonth = remainingAnnual;
   }
 
@@ -2065,7 +2066,8 @@ export async function getPayrollData(month: number, year: number) {
           .reduce((sum, item) => sum + Number(item.paidLeaveAdjustment || 0), 0);
 
         const usedThisYear = payrollUsedThisYear + openingPaidLeavesUsed;
-        const remainingAnnual = Math.max(0, annualTotal - usedThisYear);
+        const eligibleQuota = tenureMonths < 6 ? 0 : (tenureMonths < 12 ? 3 : 6);
+        const remainingAnnual = Math.max(0, eligibleQuota - usedThisYear);
 
         let blockNumber = 0;
         let periodLabel = 'Months 1–6 (Probation)';
@@ -2077,11 +2079,11 @@ export async function getPayrollData(month: number, year: number) {
           maxForThisMonth = 0;
         } else if (tenureMonths >= 6 && tenureMonths < 12) {
           blockNumber = 1;
-          periodLabel = 'Months 7–12';
+          periodLabel = 'Months 7–12 (3 Eligible)';
           maxForThisMonth = remainingAnnual;
         } else {
           blockNumber = 2;
-          periodLabel = 'Year 1+ Completed';
+          periodLabel = '12+ Months (All 6 Eligible)';
           maxForThisMonth = remainingAnnual;
         }
 

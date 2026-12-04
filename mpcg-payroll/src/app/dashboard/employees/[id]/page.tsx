@@ -340,13 +340,13 @@ export default async function EmployeeDetailPage({
               : '#1d4ed8',
           }}>
             {leaveBalance.blockNumber === 0 && (
-              <span>⏳ <strong>Probation Active (Months 1–6):</strong> 0 paid leaves available during first 6 months. 6 annual paid leaves unlock automatically after completing 6 months from joining date ({formatDateDDMMYYYY(employee.joiningDate)}).</span>
+              <span>⏳ <strong>Probation Active (Months 1–6):</strong> 0 paid leaves eligible during first 6 months. First 3 paid leaves unlock after 6 months from joining date ({formatDateDDMMYYYY(employee.joiningDate)}), and remaining 3 unlock after 12 months.</span>
             )}
             {leaveBalance.blockNumber === 1 && (
-              <span>🎉 <strong>Months 7–12 Active:</strong> 6 annual paid leaves unlocked!</span>
+              <span>🎉 <strong>Months 7–12 Active (6 Months Completed):</strong> 3 paid leaves eligible now! Remaining 3 paid leaves will unlock after completing 12 months.</span>
             )}
             {leaveBalance.blockNumber === 2 && (
-              <span>🏆 <strong>1+ Year Completed:</strong> 6 annual paid leaves active. Any unused leaves are eligible for encashment into salary ({formatINR(leaveBalance.encashmentAmount)}).</span>
+              <span>🏆 <strong>12+ Months Completed:</strong> All 6 annual paid leaves eligible! Any unused leaves are eligible for encashment into salary ({formatINR(leaveBalance.encashmentAmount)}).</span>
             )}
           </div>
 

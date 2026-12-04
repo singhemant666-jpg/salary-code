@@ -382,7 +382,7 @@ export default function EditDeductionsModal({ payroll, leaveBalance }: EditDeduc
                     borderRadius: '8px', padding: '0.5rem 0.75rem', fontSize: '0.78rem', color: '#b45309',
                     fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '0.75rem'
                   }}>
-                    <span>⏳ Probation Active: 0 paid leaves during first 6 months. 6 annual paid leaves unlock after completing 6 months.</span>
+                    <span>⏳ Probation Active: 0 paid leaves eligible during first 6 months. First 3 unlock after 6 months; remaining 3 unlock after 12 months.</span>
                   </div>
                 )}
                 {leaveBalance.blockNumber === 1 && (
@@ -391,7 +391,7 @@ export default function EditDeductionsModal({ payroll, leaveBalance }: EditDeduc
                     borderRadius: '8px', padding: '0.5rem 0.75rem', fontSize: '0.78rem', color: '#15803d',
                     fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '0.75rem'
                   }}>
-                    <span>🎉 Months 7–12 Active: 6 annual paid leaves unlocked!</span>
+                    <span>🎉 Months 7–12 Active: 3 paid leaves eligible now! Remaining 3 will unlock after completing 12 months.</span>
                   </div>
                 )}
                 {leaveBalance.blockNumber === 2 && (
@@ -400,7 +400,7 @@ export default function EditDeductionsModal({ payroll, leaveBalance }: EditDeduc
                     borderRadius: '8px', padding: '0.5rem 0.75rem', fontSize: '0.78rem', color: '#1d4ed8',
                     fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '0.75rem'
                   }}>
-                    <span>🏆 1+ Year Completed: 6 annual paid leaves unlocked. Any untaken leaves encashed into salary.</span>
+                    <span>🏆 12+ Months Completed: All 6 annual paid leaves eligible!</span>
                   </div>
                 )}
 
