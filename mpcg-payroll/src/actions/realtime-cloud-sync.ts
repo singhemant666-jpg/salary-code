@@ -12,6 +12,17 @@ import * as XLSX from 'xlsx';
 /**
  * Authenticates against Realsoft Cloud WebForms and returns base URL + cookies.
  */
+function normalizeCloudEmployeeCode(rawCode: string) {
+  const clean = rawCode.trim();
+  const withoutPrefix = clean.replace(/^0*MPC[-\s]*/i, '').replace(/^0+/, '');
+  const digits = withoutPrefix && /^\d+$/.test(withoutPrefix)
+    ? withoutPrefix
+    : clean.replace(/\D/g, '').replace(/^0+/, '');
+  const formattedEmpId = digits ? `MPC-${digits.padStart(3, '0')}` : clean.toUpperCase();
+  const formattedBioId = digits ? digits.padStart(8, '0') : clean;
+  return { clean, digits, formattedEmpId, formattedBioId };
+}
+
 async function loginRealsoftCloud(
   portalUrl: string,
   companyCode: string,
@@ -405,13 +416,12 @@ export async function syncEmployeesFromRealtimeCloud(bypassAuth = false): Promis
     let updatedCount = 0;
 
     for (const cloudEmp of cloudEmployees) {
-      const rawCode = (cloudEmp.empCode || cloudEmp.cardNo).trim();
-      const strippedCode = rawCode.replace(/^0+/, '') || rawCode;
-      const formattedEmpId = `MPC-${strippedCode.padStart(3, '0')}`;
-      const formattedBioId = rawCode.padStart(8, '0');
+      const { clean: rawCode, digits, formattedEmpId, formattedBioId } = normalizeCloudEmployeeCode(
+        cloudEmp.empCode || cloudEmp.cardNo
+      );
 
       const existing = existingMap.get(rawCode) ||
-        existingMap.get(strippedCode) ||
+        existingMap.get(digits) ||
         existingMap.get(formattedEmpId) ||
         existingMap.get(formattedBioId);
 
@@ -445,7 +455,7 @@ export async function syncEmployeesFromRealtimeCloud(bypassAuth = false): Promis
 
           existingMap.set(newEmp.id, newEmp as any);
           existingMap.set(rawCode, newEmp as any);
-          existingMap.set(strippedCode, newEmp as any);
+          if (digits) existingMap.set(digits, newEmp as any);
           existingMap.set(formattedEmpId, newEmp as any);
           existingMap.set(formattedBioId, newEmp as any);
 
@@ -533,9 +543,8 @@ export async function syncRealtimeCloudPunches(
     const username = (settings as Record<string, any>).realtime_username || 'MPC';
     const password = (settings as Record<string, any>).realtime_password || 'Mpc@123';
 
-    // 1. Prepare employee matching map & valid IDs
+    // 1. Prepare employee matching map & valid IDs (include INACTIVE/TERMINATED so left employees don't get duplicated)
     const employees = await prisma.employee.findMany({
-      where: { status: 'ACTIVE' },
       select: { id: true, biometricId: true, employeeId: true, name: true, mobile: true, standardWorkingHours: true },
     });
 
@@ -602,11 +611,30 @@ export async function syncRealtimeCloudPunches(
 
         // Helper to get or auto-register employee on the fly
         const getOrAutoRegister = async (rawCode: string, name?: string) => {
-          const stripped = rawCode.replace(/^0+/, '') || rawCode;
-          let match = biometricMap.get(rawCode) || biometricMap.get(stripped) || biometricMap.get(`MPC-${stripped.padStart(3, '0')}`);
+          const { clean, digits, formattedEmpId, formattedBioId } = normalizeCloudEmployeeCode(rawCode);
+          let match =
+            biometricMap.get(clean) ||
+            biometricMap.get(clean.toUpperCase()) ||
+            biometricMap.get(digits) ||
+            biometricMap.get(formattedEmpId) ||
+            biometricMap.get(formattedBioId);
+
           if (!match) {
-            const formattedEmpId = `MPC-${stripped.padStart(3, '0')}`;
-            const formattedBioId = rawCode.padStart(8, '0');
+            // Double-check DB before creating to prevent duplicates
+            match = (await prisma.employee.findFirst({
+              where: {
+                OR: [
+                  { employeeId: formattedEmpId },
+                  { biometricId: formattedBioId },
+                  { employeeId: clean },
+                  { biometricId: clean },
+                ],
+              },
+              select: { id: true, biometricId: true, employeeId: true, name: true, mobile: true, standardWorkingHours: true },
+            })) as any;
+          }
+
+          if (!match) {
             const empName = (name && name.trim()) || `Employee ${formattedEmpId}`;
 
             try {
@@ -633,8 +661,8 @@ export async function syncRealtimeCloudPunches(
               });
               match = newEmp;
               biometricMap.set(newEmp.id, newEmp);
-              biometricMap.set(rawCode, newEmp);
-              biometricMap.set(stripped, newEmp);
+              biometricMap.set(clean, newEmp);
+              if (digits) biometricMap.set(digits, newEmp);
               biometricMap.set(formattedEmpId, newEmp);
               biometricMap.set(formattedBioId, newEmp);
             } catch {
