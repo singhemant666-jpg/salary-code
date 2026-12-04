@@ -173,20 +173,20 @@ export default function EditDeductionsModal({ payroll, leaveBalance }: EditDeduc
   const gross = Number(payroll.grossSalary || 0);
   const lopDays = Number(payroll.lopDays || 0);
 
-  // Unadjusted LOP days before any paid leave was applied
+  // Unused Leave Earning (separate from LOP — does NOT reduce LOP)
   const alreadyAppliedAdj = Number(payroll.paidLeaveAdjustment || 0);
-  const unadjustedLopDays = Number(payroll.lopDays || 0) + alreadyAppliedAdj;
+  const unadjustedLopDays = Number(payroll.lopDays || 0);
   const availableAnnual = Number(leaveBalance.remainingAnnual || 0);
-  const maxLopCanOffset = Math.round(unadjustedLopDays * 10) / 10;
-  const effectiveMax = Math.min(availableAnnual, maxLopCanOffset > 0 ? maxLopCanOffset : availableAnnual);
+  const effectiveMax = availableAnnual;
   const adjDays = Math.min(Math.max(0, parseFloat(paidLeaveAdj) || 0), effectiveMax);
 
-  // Per-day LOP value based on Basic Salary / 30 (e.g. ₹45,000 / 30 = ₹1,500/day)
+  // Per-day salary rate based on Basic Salary / 30 (e.g. ₹45,000 / 30 = ₹1,500/day)
   const basicSalaryVal = Number(payroll.basicSalary || payroll.grossSalary || 0);
   const lopPerDay = basicSalaryVal > 0 ? (basicSalaryVal / 30) : 0;
-  const baseTotalLopDeduction = Number(payroll.lopDeduction || 0) + (alreadyAppliedAdj * lopPerDay);
-  const adjustedLopDeduction = Math.max(0, baseTotalLopDeduction - (adjDays * lopPerDay));
-  const savedAmount = Math.min(adjDays * lopPerDay, baseTotalLopDeduction);
+  const baseTotalLopDeduction = Number(payroll.lopDeduction || 0);
+  const adjustedLopDeduction = baseTotalLopDeduction;
+  const unusedLeaveEarning = Math.round(adjDays * lopPerDay * 100) / 100;
+  const previouslySavedUnusedLeave = Math.round(alreadyAppliedAdj * lopPerDay * 100) / 100;
 
   const isProfileMissingPunchDisabled = (payroll as any)?.employee?.missingPunchPenalty === false;
   const currentLateDeduction = Number(payroll.latePenaltyDeduction || 0);
@@ -227,8 +227,8 @@ export default function EditDeductionsModal({ payroll, leaveBalance }: EditDeduc
   const additionalEarningVal = Math.max(0, parseFloat(additionalEarningAmount) || 0);
   const previouslySavedAdditional = Number(payroll.additionalEarningAmount || payroll.bonusAmount || 0);
   const previouslySavedRelease = Number(payroll.holdSalaryReleaseAmount || 0);
-  const baseGross = Math.max(0, gross - previouslySavedAdditional - previouslySavedRelease);
-  const computedGross = baseGross + releaseVal + additionalEarningVal;
+  const baseGross = Math.max(0, gross - previouslySavedAdditional - previouslySavedRelease - previouslySavedUnusedLeave);
+  const computedGross = baseGross + releaseVal + additionalEarningVal + unusedLeaveEarning;
 
   const effectiveTdsPercentage = payroll.tdsPercentage !== undefined && !isNaN(payroll.tdsPercentage)
     ? Number(payroll.tdsPercentage)
@@ -265,7 +265,7 @@ export default function EditDeductionsModal({ payroll, leaveBalance }: EditDeduc
   const computedNetSalary = Math.max(0, excelRound(computedGross - computedTotalDeduction, 0));
   const slipNetSalary = Math.max(0, excelRound(computedGross - deductionsBeforeTds, 0));
 
-  const canAdjust = (unadjustedLopDays > 0 || lopDays > 0) && leaveBalance.maxForThisMonth > 0;
+  const canAdjust = leaveBalance.maxForThisMonth > 0;
   const periodBlocked = false;
   const annualExhausted = leaveBalance.annualTotal > 0 && leaveBalance.remainingAnnual <= 0 && (payroll.paidLeaveAdjustment || 0) === 0;
 
@@ -353,8 +353,8 @@ export default function EditDeductionsModal({ payroll, leaveBalance }: EditDeduc
         <form onSubmit={handleSubmit}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', marginBottom: '1.25rem' }}>
 
-            {/* Paid Leave Adjustment Section */}
-            {(unadjustedLopDays > 0 || lopDays > 0 || alreadyAppliedAdj > 0 || (leaveBalance.is1YearCompleted && leaveBalance.remainingAnnual > 0)) && (
+            {/* Unused Leave Earning Section */}
+            {(leaveBalance.maxForThisMonth > 0 || alreadyAppliedAdj > 0 || (leaveBalance.is1YearCompleted && leaveBalance.remainingAnnual > 0)) && (
               <div style={{
                 background: canAdjust ? 'rgba(22,163,74,0.06)' : 'rgba(148,163,184,0.06)',
                 border: `1.5px solid ${canAdjust ? 'rgba(22,163,74,0.3)' : 'rgba(148,163,184,0.2)'}`,
@@ -364,14 +364,14 @@ export default function EditDeductionsModal({ payroll, leaveBalance }: EditDeduc
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
                   <Gift size={16} style={{ color: canAdjust ? '#16a34a' : '#94a3b8' }} />
                   <span style={{ fontWeight: 700, fontSize: '0.9rem', color: canAdjust ? '#16a34a' : '#94a3b8' }}>
-                    Paid Leave Adjustment
+                    Unused Leave Earning
                   </span>
                   <span style={{
                     background: canAdjust ? 'rgba(22,163,74,0.12)' : 'rgba(148,163,184,0.15)',
                     color: canAdjust ? '#16a34a' : '#94a3b8',
                     fontSize: '0.7rem', fontWeight: 700, borderRadius: '20px', padding: '0.1rem 0.5rem',
                   }}>
-                    REDUCES LOP
+                    EARNING · UNUSED LEAVE
                   </span>
                 </div>
 
@@ -463,9 +463,9 @@ export default function EditDeductionsModal({ payroll, leaveBalance }: EditDeduc
                   <div style={{ display: 'flex', alignItems: 'flex-end', gap: '0.75rem', marginTop: '0.5rem' }}>
                     <div className="form-group" style={{ flex: 1, marginBottom: 0 }}>
                       <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.25rem' }}>
-                        <span>Apply Leave Days</span>
+                        <span>Pay Unused Leave Days</span>
                         <span style={{ fontSize: '0.74rem', color: '#16a34a', fontWeight: 600 }}>
-                          (max {effectiveMax} available to offset LOP · {availableAnnual} in annual quota)
+                          (max {effectiveMax} available in annual quota · added to Earnings)
                         </span>
                       </label>
                       <input
@@ -485,10 +485,10 @@ export default function EditDeductionsModal({ payroll, leaveBalance }: EditDeduc
                     {adjDays > 0 && (
                       <div style={{
                         textAlign: 'center', padding: '0.5rem 0.75rem',
-                        background: 'rgba(22,163,74,0.1)', borderRadius: '8px', minWidth: '110px',
+                        background: 'rgba(22,163,74,0.1)', borderRadius: '8px', minWidth: '120px',
                       }}>
-                        <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>Employee Saves</div>
-                        <div style={{ fontWeight: 700, color: '#16a34a', fontSize: '1rem' }}>+{formatINR(savedAmount)}</div>
+                        <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>Unused Leave Earning</div>
+                        <div style={{ fontWeight: 700, color: '#16a34a', fontSize: '1rem' }}>+{formatINR(unusedLeaveEarning)}</div>
                       </div>
                     )}
                   </div>
@@ -1303,7 +1303,13 @@ export default function EditDeductionsModal({ payroll, leaveBalance }: EditDeduc
                   <span className="font-mono">+{formatINR(releaseVal)}</span>
                 </div>
               )}
-              {(additionalEarningVal > 0 || releaseVal > 0) && (
+              {unusedLeaveEarning > 0 && (
+                <div className="flex-between" style={{ color: '#16a34a', fontWeight: 600, marginBottom: '0.3rem' }}>
+                  <span>+ UNUSED LEAVE ({adjDays}d):</span>
+                  <span className="font-mono">+{formatINR(unusedLeaveEarning)}</span>
+                </div>
+              )}
+              {(additionalEarningVal > 0 || releaseVal > 0 || unusedLeaveEarning > 0) && (
                 <div className="flex-between" style={{ color: 'var(--text-primary)', fontWeight: 700, marginBottom: '0.3rem', borderTop: '1px dashed rgba(6,182,212,0.2)', paddingTop: '0.25rem' }}>
                   <span>Total Gross (with Credits):</span>
                   <span className="font-mono">{formatINR(computedGross)}</span>
@@ -1311,7 +1317,7 @@ export default function EditDeductionsModal({ payroll, leaveBalance }: EditDeduc
               )}
               {previewLop > 0 && (
                 <div className="flex-between" style={{ color: '#f59e0b', marginBottom: '0.3rem' }}>
-                  <span>LOP Deduction{adjDays > 0 ? ` (after ${adjDays}d leave)` : ''}:</span>
+                  <span>LOP Deduction:</span>
                   <span className="font-mono">-{formatINR(previewLop)}</span>
                 </div>
               )}
@@ -1319,12 +1325,6 @@ export default function EditDeductionsModal({ payroll, leaveBalance }: EditDeduc
                 <div className="flex-between" style={{ color: '#16a34a', marginBottom: '0.3rem' }}>
                   <span>Leave Without Pay (LOP) Waived:</span>
                   <span className="font-mono">+{formatINR(adjustedLopDeduction)}</span>
-                </div>
-              )}
-              {adjDays > 0 && (
-                <div className="flex-between" style={{ color: '#16a34a', marginBottom: '0.3rem' }}>
-                  <span>Paid Leave Benefit:</span>
-                  <span className="font-mono">+{formatINR(savedAmount)}</span>
                 </div>
               )}
               {waiveLatePenalty && currentLateDeduction > 0 && !payroll.waiveLatePenaltyDeduction && (

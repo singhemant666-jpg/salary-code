@@ -1042,8 +1042,8 @@ export async function calculateEmployeePayrollInternal(
         where: { id: payrollId },
         data: {
           presentDays: payablePresentDays,
-          paidLeaveDays: (result.paidLeaveDays || 0) + Number((payroll as any).paidLeaveAdjustment || 0),
-          unpaidLeaveDays: Math.max(0, (result.unpaidLeaveDays || 0) - Number((payroll as any).paidLeaveAdjustment || 0)),
+          paidLeaveDays: result.paidLeaveDays || 0,
+          unpaidLeaveDays: result.unpaidLeaveDays || 0,
           lopDays: result.lopDays,
           latePenaltyDays,
           latePenaltyDeduction,

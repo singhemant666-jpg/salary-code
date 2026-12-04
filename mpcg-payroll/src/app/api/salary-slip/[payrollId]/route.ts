@@ -186,6 +186,9 @@ export async function GET(
         bonusReason: (payroll as any).bonusReason || undefined,
         additionalEarningAmount: Number((payroll as any).additionalEarningAmount || (payroll as any).bonusAmount || 0),
         additionalEarningName: (payroll as any).additionalEarningName || (payroll as any).bonusReason || undefined,
+        unusedLeaveAmount: Number((payroll as any).paidLeaveAdjustment || 0) > 0
+          ? Math.round(Number((payroll as any).paidLeaveAdjustment) * (Number(payroll.basicSalary || 0) / 30) * 100) / 100
+          : 0,
         grossSalary: Number(payroll.grossSalary),
         lopDeduction: Number(payroll.lopDeduction),
         latePenaltyDeduction: Number((payroll as any).latePenaltyDeduction || 0),

@@ -32,6 +32,7 @@ export interface SalarySlipWordProps {
   bonusReason?: string;
   additionalEarningAmount?: number;
   additionalEarningName?: string;
+  unusedLeaveAmount?: number;
   grossSalary: number;
   lopDeduction: number;
   latePenaltyDeduction?: number;
@@ -84,6 +85,9 @@ export function generateSalarySlipWordHtml(props: SalarySlipWordProps): string {
   }
   if (props.holdSalaryReleaseAmount && props.holdSalaryReleaseAmount > 0) {
     earningsList.push(['Refund of Unpaid salary (SD)', props.holdSalaryReleaseAmount]);
+  }
+  if (props.unusedLeaveAmount && props.unusedLeaveAmount > 0) {
+    earningsList.push(['UNUSED LEAVE', props.unusedLeaveAmount]);
   }
 
   const enabledCustomEarnings = (config.customEarnings || []).filter(e => e.enabled && (Number(e.defaultValue) || 0) > 0);

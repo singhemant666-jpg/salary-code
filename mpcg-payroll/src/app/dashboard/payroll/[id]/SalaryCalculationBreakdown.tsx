@@ -194,7 +194,7 @@ export default function SalaryCalculationBreakdown({ payroll, employee, suddenLe
 
               {paidLeaveAdjustment > 0 && (
                 <div style={{ marginTop: '0.5rem', padding: '0.4rem 0.6rem', backgroundColor: 'rgba(34, 197, 94, 0.1)', borderRadius: '6px', fontSize: '0.78rem', color: '#4ade80' }}>
-                  ✓ Paid Leave Adjusted: -{paidLeaveAdjustment} day(s) credited against LOP
+                  ✓ UNUSED LEAVE Earning: {paidLeaveAdjustment} day(s) added to Earnings (+{formatINR(Math.round(paidLeaveAdjustment * (basicSalary / 30) * 100) / 100)}) — does not reduce LOP
                 </div>
               )}
 

@@ -807,6 +807,18 @@ export default function PayrollTable({
                           + {formatINR(Number((p as any).additionalEarningAmount || p.bonusAmount))} {(p as any).additionalEarningName || (p as any).bonusReason || 'Bonus'}
                         </div>
                       )}
+                      {Number((p as any).paidLeaveAdjustment || 0) > 0 && (
+                        <div
+                          style={{
+                            fontSize: '0.75rem',
+                            color: '#16a34a',
+                            whiteSpace: 'nowrap',
+                            marginTop: '2px',
+                          }}
+                        >
+                          + {formatINR(Math.round(Number((p as any).paidLeaveAdjustment) * (Number(p.basicSalary || 0) / 30) * 100) / 100)} UNUSED LEAVE ({Number((p as any).paidLeaveAdjustment)}d)
+                        </div>
+                      )}
                       <div
                         style={{
                           fontSize: '0.75rem',

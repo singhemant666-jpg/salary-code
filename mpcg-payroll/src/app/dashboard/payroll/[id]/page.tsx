@@ -88,8 +88,8 @@ export default async function PayrollDetailPage({
             )}
             {Number((payroll as any).paidLeaveAdjustment) > 0 && (
               <InfoRow
-                label={`Paid Leave Adjusted (${Number((payroll as any).paidLeaveAdjustment)}d)`}
-                value={`-${Number((payroll as any).paidLeaveAdjustment)} LOP days`}
+                label={`UNUSED LEAVE (${Number((payroll as any).paidLeaveAdjustment)}d)`}
+                value={`+${formatINR(Math.round(Number((payroll as any).paidLeaveAdjustment) * (Number(payroll.basicSalary || 0) / 30) * 100) / 100)} (Earnings)`}
                 color="#16a34a"
               />
             )}

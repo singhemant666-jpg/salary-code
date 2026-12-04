@@ -145,6 +145,7 @@ export interface PayrollResult {
   holdSalaryReleaseAmount?: number;
   additionalEarningAmount?: number;
   additionalEarningName?: string;
+  unusedLeaveAmount?: number;
   grossSalary: number;
 
   // Deductions
@@ -375,6 +376,10 @@ export function calculatePayroll(input: PayrollInput): PayrollResult {
 
   const holdSalaryReleaseAmount = input.holdSalaryReleaseAmount || 0;
   const additionalEarningAmount = input.additionalEarningAmount || 0;
+  // Paid Leave Adjustment is paid separately as UNUSED LEAVE earning (does NOT offset LOP)
+  const paidLeaveAdjustment = Math.max(0, input.paidLeaveAdjustment || 0);
+  const unusedLeaveAmount = round2(paidLeaveAdjustment * perDaySalary);
+
   // If additionalEarningAmount is present and bonusAmount is identical, avoid double-counting
   const effectiveBonusAmount = (additionalEarningAmount > 0 && bonusAmount === additionalEarningAmount)
     ? 0
@@ -383,16 +388,11 @@ export function calculatePayroll(input: PayrollInput): PayrollResult {
   const grossSalary = round2(
     basicSalary + hra + conveyance + otherAllowance +
     incentiveAmount + effectiveBonusAmount + overtimeAmount + commissionAmount +
-    holdSalaryReleaseAmount + additionalEarningAmount
+    holdSalaryReleaseAmount + additionalEarningAmount + unusedLeaveAmount
   );
 
-  // Deductions
-  // Apply paid leave adjustment: reduce effective LOP by leave days offset
-  const paidLeaveAdjustment = Math.min(
-    Math.max(0, input.paidLeaveAdjustment || 0),
-    lopDays  // Cannot offset more days than actual LOP
-  );
-  let effectiveLopDays = Math.max(0, lopDays - paidLeaveAdjustment);
+  // Deductions (LOP is NOT reduced by paidLeaveAdjustment)
+  let effectiveLopDays = lopDays;
   let lopDeduction = 0;
   let suddenLeavePenaltyDays: number | undefined = undefined;
   let suddenLeavePenaltyDeduction: number | undefined = undefined;
@@ -481,6 +481,7 @@ export function calculatePayroll(input: PayrollInput): PayrollResult {
     holdSalaryReleaseAmount,
     additionalEarningAmount,
     additionalEarningName: input.additionalEarningName,
+    unusedLeaveAmount,
     grossSalary,
 
     lopDeduction,
