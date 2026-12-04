@@ -381,7 +381,12 @@ export default function EditDeductionsModal({ payroll, leaveBalance }: EditDeduc
                     borderRadius: '8px', padding: '0.5rem 0.75rem', fontSize: '0.78rem', color: '#b45309',
                     fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '0.75rem'
                   }}>
-                    <span>⏳ Probation Active: 0 paid leaves eligible during first 6 months. First 3 unlock after 6 months; remaining 3 unlock after 12 months.</span>
+                    <span>
+                      ⏳ Probation Active: 0 paid leaves eligible during first 6 months.
+                      {leaveBalance.eligible3FromLabel
+                        ? ` First 3 unlock in ${leaveBalance.eligible3FromLabel}; remaining 3 unlock in ${leaveBalance.eligible6FromLabel}.`
+                        : ' First 3 unlock after 6 months; remaining 3 unlock after 12 months.'}
+                    </span>
                   </div>
                 )}
                 {leaveBalance.blockNumber === 1 && (
@@ -390,7 +395,13 @@ export default function EditDeductionsModal({ payroll, leaveBalance }: EditDeduc
                     borderRadius: '8px', padding: '0.5rem 0.75rem', fontSize: '0.78rem', color: '#15803d',
                     fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '0.75rem'
                   }}>
-                    <span>🎉 Months 7–12 Active: 3 paid leaves eligible now! Remaining 3 will unlock after completing 12 months.</span>
+                    <span>
+                      🎉 Months 7–12 Active: 3 paid leaves eligible now
+                      {leaveBalance.eligible3FromLabel ? ` (from ${leaveBalance.eligible3FromLabel})` : ''}!
+                      {leaveBalance.eligible6FromLabel
+                        ? ` Remaining 3 unlock in ${leaveBalance.eligible6FromLabel}.`
+                        : ' Remaining 3 will unlock after completing 12 months.'}
+                    </span>
                   </div>
                 )}
                 {leaveBalance.blockNumber === 2 && (

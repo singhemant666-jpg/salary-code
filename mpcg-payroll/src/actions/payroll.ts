@@ -1732,7 +1732,17 @@ export interface PaidLeaveBalanceInfo {
   is1YearCompleted: boolean;   // true if tenureMonths >= 12
   encashmentAmount: number;    // remaining unused leaves (up to 6) * (basicSalary / 30)
   maxForThisMonth: number;    // max leaves allowed in current month (0 in M1-6, up to 3 in M7-12, up to 6 after 1 yr)
-  periodLabel: string;        // e.g. "Months 1–6 (Probation)", "Months 7–12 (Block 1)", "Year 1+ Completed"
+  periodLabel: string;        // e.g. "Months 1–6 (Probation)", "Months 7–12 (3 Eligible)", "12+ Months (All 6 Eligible)"
+  eligible3FromLabel?: string; // e.g. "Feb 2027" (when 6 months complete)
+  eligible6FromLabel?: string; // e.g. "Aug 2027" (when 12 months complete)
+}
+
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function formatMonthOffsetLabel(baseYear: number, baseMonth1To12: number, addMonths: number): string {
+  const totalMonths = baseYear * 12 + (baseMonth1To12 - 1) + addMonths;
+  const y = Math.floor(totalMonths / 12);
+  const mIdx = ((totalMonths % 12) + 12) % 12;
+  return `${SHORT_MONTHS[mIdx]} ${y}`;
 }
 
 export async function getPaidLeaveBalance(
@@ -1837,6 +1847,9 @@ export async function getPaidLeaveBalance(
     ? Math.round(remainingAnnual * perDaySalary * 100) / 100
     : 0;
 
+  const eligible3FromLabel = joiningDate ? formatMonthOffsetLabel(jYear, jMonth, 6) : undefined;
+  const eligible6FromLabel = joiningDate ? formatMonthOffsetLabel(jYear, jMonth, 12) : undefined;
+
   return {
     annualTotal,
     usedThisYear,
@@ -1852,6 +1865,8 @@ export async function getPaidLeaveBalance(
     encashmentAmount,
     maxForThisMonth,
     periodLabel,
+    eligible3FromLabel,
+    eligible6FromLabel,
   };
 }
 
@@ -2092,6 +2107,9 @@ export async function getPayrollData(month: number, year: number) {
           ? Math.round(remainingAnnual * perDaySalary * 100) / 100
           : 0;
 
+        const eligible3FromLabel = joiningDate ? formatMonthOffsetLabel(jYear, jMonth, 6) : undefined;
+        const eligible6FromLabel = joiningDate ? formatMonthOffsetLabel(jYear, jMonth, 12) : undefined;
+
         (p as any).leaveBalance = {
           annualTotal,
           usedThisYear,
@@ -2107,6 +2125,8 @@ export async function getPayrollData(month: number, year: number) {
           encashmentAmount,
           maxForThisMonth,
           periodLabel,
+          eligible3FromLabel,
+          eligible6FromLabel,
         };
       }
     } catch (e) {

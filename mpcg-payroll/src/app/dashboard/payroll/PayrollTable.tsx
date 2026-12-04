@@ -94,6 +94,14 @@ function computeLeaveBalance(
     ? Math.round(remainingAnnual * perDaySalary * 100) / 100
     : 0;
 
+  const shortMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const fmtOffset = (addM: number) => {
+    const totalM = jYear * 12 + (jMonth - 1) + addM;
+    const y = Math.floor(totalM / 12);
+    const m = ((totalM % 12) + 12) % 12;
+    return `${shortMonths[m]} ${y}`;
+  };
+
   return {
     annualTotal,
     usedThisYear,
@@ -109,6 +117,8 @@ function computeLeaveBalance(
     encashmentAmount,
     maxForThisMonth,
     periodLabel,
+    eligible3FromLabel: joiningDate ? fmtOffset(6) : undefined,
+    eligible6FromLabel: joiningDate ? fmtOffset(12) : undefined,
   };
 }
 
