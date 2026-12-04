@@ -92,8 +92,12 @@ export default function EditEmployeeForm({
   const [basic, setBasic] = useState<number | string>(employee.basicSalary || '');
   const [hra, setHra] = useState<number | string>(employee.hra || '');
   const [conveyance, setConveyance] = useState<number | string>(employee.conveyance || '');
-  const [salaryEffectiveDate, setSalaryEffectiveDate] = useState<string>(
-    employee.salaryEffectiveDate || ''
+  const initialEffDate = employee.salaryEffectiveDate ? new Date(`${employee.salaryEffectiveDate}T00:00:00.000Z`) : new Date();
+  const [effectiveMonth, setEffectiveMonth] = useState<number>(
+    !isNaN(initialEffDate.getTime()) ? initialEffDate.getUTCMonth() + 1 : new Date().getMonth() + 1
+  );
+  const [effectiveYear, setEffectiveYear] = useState<number>(
+    !isNaN(initialEffDate.getTime()) ? initialEffDate.getUTCFullYear() : new Date().getFullYear()
   );
   const [suddenLeavePenalty, setSuddenLeavePenalty] = useState<boolean>(
     employee.suddenLeavePenalty !== undefined ? Boolean(employee.suddenLeavePenalty) : true
@@ -474,16 +478,43 @@ export default function EditEmployeeForm({
             />
           </div>
           <div className="form-group">
-            <label className="form-label">Effective From Date</label>
+            <label className="form-label">Effective From Payroll Month</label>
             <input
+              type="hidden"
               name="salaryEffectiveDate"
-              type="date"
-              className="form-input"
-              value={salaryEffectiveDate}
-              onChange={(e) => setSalaryEffectiveDate(e.target.value)}
+              value={`${effectiveYear}-${String(effectiveMonth).padStart(2, '0')}-01`}
             />
+            <div style={{ display: 'flex', gap: '0.5rem' }}>
+              <select
+                className="form-select"
+                value={effectiveMonth}
+                onChange={(e) => setEffectiveMonth(parseInt(e.target.value, 10))}
+                style={{ flex: 1 }}
+              >
+                {[
+                  'January', 'February', 'March', 'April', 'May', 'June',
+                  'July', 'August', 'September', 'October', 'November', 'December',
+                ].map((mName, idx) => (
+                  <option key={idx + 1} value={idx + 1}>
+                    {mName}
+                  </option>
+                ))}
+              </select>
+              <select
+                className="form-select"
+                value={effectiveYear}
+                onChange={(e) => setEffectiveYear(parseInt(e.target.value, 10))}
+                style={{ width: '100px' }}
+              >
+                {[2024, 2025, 2026, 2027, 2028].map((y) => (
+                  <option key={y} value={y}>
+                    {y}
+                  </option>
+                ))}
+              </select>
+            </div>
             <p className="text-xs text-muted" style={{ marginTop: '0.2rem' }}>
-              Hike start date. Prior months will retain their historical salary.
+              From which payroll month this salary applies. Prior months retain their historical salary.
             </p>
           </div>
           <input name="hra" type="hidden" value="0" />

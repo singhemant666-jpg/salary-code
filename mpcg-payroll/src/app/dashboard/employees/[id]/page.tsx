@@ -250,7 +250,14 @@ export default async function EmployeeDetailPage({
                     />
                   </>
                 )}
-                <InfoRow label="Effective From" value={formatDateDDMMYYYY(activeSalary.effectiveDate)} />
+                <InfoRow
+                  label="Effective Payroll Month"
+                  value={new Date(activeSalary.effectiveDate).toLocaleDateString('en-US', {
+                    month: 'long',
+                    year: 'numeric',
+                    timeZone: 'UTC',
+                  })}
+                />
               </div>
             ) : (
               <p className="text-muted">No active salary structure</p>
