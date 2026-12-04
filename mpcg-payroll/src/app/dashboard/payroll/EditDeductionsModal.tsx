@@ -353,8 +353,7 @@ export default function EditDeductionsModal({ payroll, leaveBalance }: EditDeduc
         <form onSubmit={handleSubmit}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', marginBottom: '1.25rem' }}>
 
-            {/* Unused Leave Earning Section */}
-            {(leaveBalance.maxForThisMonth > 0 || alreadyAppliedAdj > 0 || (leaveBalance.is1YearCompleted && leaveBalance.remainingAnnual > 0)) && (
+            {/* Unused Leave Earning Section (always shown so quota & eligibility are clear) */}
               <div style={{
                 background: canAdjust ? 'rgba(22,163,74,0.06)' : 'rgba(148,163,184,0.06)',
                 border: `1.5px solid ${canAdjust ? 'rgba(22,163,74,0.3)' : 'rgba(148,163,184,0.2)'}`,
@@ -451,7 +450,9 @@ export default function EditDeductionsModal({ payroll, leaveBalance }: EditDeduc
                   }}>
                     <AlertCircle size={14} style={{ marginTop: '0.1rem', flexShrink: 0 }} />
                     <span>
-                      {annualExhausted
+                      {leaveBalance.blockNumber === 1
+                        ? 'All 3 eligible paid leaves for Months 7–12 have already been used. Remaining 3 unlock after completing 12 months.'
+                        : annualExhausted
                         ? `All ${leaveBalance.annualTotal} annual paid leaves have been used this year.`
                         : `A paid leave was already used in the ${leaveBalance.periodLabel} period.`}
                     </span>
@@ -529,7 +530,6 @@ export default function EditDeductionsModal({ payroll, leaveBalance }: EditDeduc
                   </div>
                 )}
               </div>
-            )}
 
             {/* Additional Earnings / Payment Section (Credited to salary & shown in Salary Slip) */}
             <div style={{
