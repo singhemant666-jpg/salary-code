@@ -223,56 +223,56 @@ export default async function PayrollDetailPage({
             ) : null}
             {Number((payroll as any).missingPunchDays) > 0 && (
               Boolean((payroll as any).waiveMissingPunchDeduction) ? (
-                <InfoRow 
-                  label={`Missing Biometric Attendance (${(payroll as any).missingPunchDays} day${Number((payroll as any).missingPunchDays) > 1 ? 's' : ''})`} 
-                  value={`Waived (₹0)${(payroll as any).waiveMissingPunchReason ? ` • ${(payroll as any).waiveMissingPunchReason}` : ''}`} 
-                  color="#16a34a" 
+                <InfoRow
+                  label={`Missing Biometric Attendance (${(payroll as any).missingPunchDays} day${Number((payroll as any).missingPunchDays) > 1 ? 's' : ''})`}
+                  value={`Waived (₹0)${(payroll as any).waiveMissingPunchReason ? ` • ${(payroll as any).waiveMissingPunchReason}` : ''}`}
+                  color="#16a34a"
                 />
               ) : (
-                <InfoRow 
-                  label={`Missing Biometric Attendance (${(payroll as any).missingPunchDays} day${Number((payroll as any).missingPunchDays) > 1 ? 's' : ''} / ${Number((payroll as any).missingPunchDays) * 0.5}d LOP)`} 
-                  value={formatINR(Math.round(Number((payroll as any).missingPunchDays) * 0.5 * (Number(payroll.basicSalary || payroll.grossSalary || 0) / 30) * 100) / 100)} 
-                  color="#f59e0b" 
+                <InfoRow
+                  label={`Missing Biometric Attendance (${(payroll as any).missingPunchDays} day${Number((payroll as any).missingPunchDays) > 1 ? 's' : ''} / ${Number((payroll as any).missingPunchDays) * 0.5}d LOP)`}
+                  value={formatINR(Math.round(Number((payroll as any).missingPunchDays) * 0.5 * (Number(payroll.basicSalary || payroll.grossSalary || 0) / 30) * 100) / 100)}
+                  color="#f59e0b"
                 />
               )
             )}
             {Number((payroll as any).latePenaltyDeduction) > 0 ? (
-              <InfoRow 
-                label={`Late Coming Penalty (${(payroll as any).latePenaltyDays || 0}d)`} 
-                value={formatINR(Number((payroll as any).latePenaltyDeduction))} 
-                color="#dc2626" 
+              <InfoRow
+                label={`Late Coming Penalty (${(payroll as any).latePenaltyDays || 0}d)`}
+                value={formatINR(Number((payroll as any).latePenaltyDeduction))}
+                color="#dc2626"
               />
             ) : (payroll as any).waiveLatePenaltyDeduction ? (
-              <InfoRow 
-                label="Late Coming Penalty" 
-                value="Waived (₹0)" 
-                color="#16a34a" 
+              <InfoRow
+                label="Late Coming Penalty"
+                value="Waived (₹0)"
+                color="#16a34a"
               />
             ) : null}
             {Number((payroll as any).suddenLeavePenaltyDeduction) > 0 ? (
-              <InfoRow 
-                label={`Sudden Leave Double Deduction (2x)`} 
-                value={formatINR(Number((payroll as any).suddenLeavePenaltyDeduction))} 
-                color="#dc2626" 
+              <InfoRow
+                label={`Sudden Leave Double Deduction (2x)`}
+                value={formatINR(Number((payroll as any).suddenLeavePenaltyDeduction))}
+                color="#dc2626"
               />
             ) : (payroll as any).waiveSuddenLeaveDeduction ? (
-              <InfoRow 
-                label="Sudden Leave Double Deduction (2x)" 
-                value="Waived (₹0)" 
-                color="#16a34a" 
+              <InfoRow
+                label="Sudden Leave Double Deduction (2x)"
+                value="Waived (₹0)"
+                color="#16a34a"
               />
             ) : null}
             {Number((payroll as any).shortHoursDeduction) > 0 ? (
-              <InfoRow 
-                label={`Short Working Hours (${decimalHoursToHHMMString((payroll as any).shortWorkingHours)} / ${decimalHoursToReadableString((payroll as any).shortWorkingHours)})`} 
-                value={formatINR(Number((payroll as any).shortHoursDeduction))} 
-                color="#dc2626" 
+              <InfoRow
+                label={`Short Working Hours (${decimalHoursToHHMMString((payroll as any).shortWorkingHours)} / ${decimalHoursToReadableString((payroll as any).shortWorkingHours)})`}
+                value={formatINR(Number((payroll as any).shortHoursDeduction))}
+                color="#dc2626"
               />
             ) : (payroll as any).waiveShortHoursDeduction ? (
-              <InfoRow 
-                label="Short Working Hours" 
-                value="Waived (₹0)" 
-                color="#16a34a" 
+              <InfoRow
+                label="Short Working Hours"
+                value="Waived (₹0)"
+                color="#16a34a"
               />
             ) : null}
             {Number((payroll as any).ptDeduction) > 0 ? (
