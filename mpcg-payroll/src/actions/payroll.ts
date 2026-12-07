@@ -444,7 +444,13 @@ export async function calculateEmployeePayrollInternal(
     );
     const weeklyOffSet = new Set(settings.weekly_off_days || [0]);
 
+    const attByDate = new Map<string, (typeof attendanceRecords)[0]>();
+    for (const rec of attendanceRecords) {
+      attByDate.set(new Date(rec.date).toISOString().split('T')[0], rec);
+    }
+
     // Count unpaid leaves with letters (from Leave Management)
+    // Only count approved non-sudden leaves on dates where the employee was actually absent/on unpaid leave
     const approvedUnpaidLeaves = await prisma.leave.findMany({
       where: {
         employeeId: payroll.employeeId,
@@ -458,14 +464,20 @@ export async function calculateEmployeePayrollInternal(
 
     let unpaidLeaveDaysWithLetter = 0;
     for (const leave of approvedUnpaidLeaves) {
+      if ((leave as any).isSuddenLeave) continue;
       const start = new Date(Math.max(leave.fromDate.getTime(), startDate.getTime()));
       const end = new Date(Math.min(leave.toDate.getTime(), endDate.getTime()));
-      for (let curr = new Date(start); curr <= end; curr.setDate(curr.getDate() + 1)) {
+      for (let curr = new Date(start); curr <= end; curr.setUTCDate(curr.getUTCDate() + 1)) {
         const currStr = curr.toISOString().split('T')[0];
         const currDow = curr.getUTCDay();
         // Exclude holidays and weekly offs from unpaid leave letter days
-        if (!holidayDateSet.has(currStr) && !weeklyOffSet.has(currDow)) {
-          unpaidLeaveDaysWithLetter++;
+        if (holidayDateSet.has(currStr) || weeklyOffSet.has(currDow)) continue;
+        // Only count if the employee was actually ABSENT / UNPAID_LEAVE / HALF_DAY (not PRESENT)
+        const att = attByDate.get(currStr);
+        if (att && (att.status === 'ABSENT' || att.status === 'UNPAID_LEAVE')) {
+          unpaidLeaveDaysWithLetter += (leave as any).isHalfDay ? 0.5 : 1;
+        } else if (att && att.status === 'HALF_DAY') {
+          unpaidLeaveDaysWithLetter += 0.5;
         }
       }
     }
