@@ -78,7 +78,7 @@ View/Download your Salary Slip PDF:
 ${slipUrl}
 
 Thank you!
-*MPC Global HR Department*`;
+*MPC Global Management*`;
 
     let cleanMobile = mobile.replace(/[^0-9]/g, '');
     if (cleanMobile.length === 10) {
