@@ -585,6 +585,7 @@ export default function PayrollTable({
                     : suddenPenaltyDays;
                 const rawSuddenDays =
                   chargedPenaltyDays >= 2 ? Math.round(chargedPenaltyDays / 2) : suddenPenaltyDays;
+                const suddenLeaveCount = Number((p as any).suddenLeaveCount || 0);
                 const baseLopDays = Math.max(
                   0,
                   Math.round((totalLopDays - latePenaltyDays - rawSuddenDays - missingPunchDeductionDays) * 10) / 10
@@ -595,7 +596,12 @@ export default function PayrollTable({
                     <td style={{ fontWeight: 500 }}>{p.employee.name}</td>
                     <td className="font-mono text-sm text-muted">{p.employee.employeeId}</td>
                     <td className="text-right">{Number(p.presentDays)}</td>
-                    <td className="text-right">{Number(p.paidLeaveDays)}</td>
+                    <td
+                      className="text-right"
+                      title={`Paid Leave: ${Number(p.paidLeaveDays || 0)} · Unpaid/Absent: ${Number(p.unpaidLeaveDays || 0)}`}
+                    >
+                      {Number(p.paidLeaveDays || 0) + Number(p.unpaidLeaveDays || 0)}
+                    </td>
                     <td className="text-right font-mono" style={{ verticalAlign: 'top' }}>
                       {Boolean((p as any).waiveLopDeduction) ? (
                         <>
@@ -619,11 +625,23 @@ export default function PayrollTable({
                           <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '2px' }}>
                             {baseLopDays}d LOP{suddenPenaltyDeduction > 0 ? ' (grace)' : ''}
                           </div>
+                          {suddenLeaveCount > 0 && (
+                            <div style={{ fontSize: '0.68rem', color: '#f87171', marginTop: '1px' }}>
+                              ({suddenLeaveCount} sudden)
+                            </div>
+                          )}
                         </>
                       ) : baseLopDays > 0 ? (
-                        <div style={{ fontSize: '0.85rem', color: '#f59e0b', fontWeight: 600 }}>
-                          {baseLopDays}d LOP
-                        </div>
+                        <>
+                          <div style={{ fontSize: '0.85rem', color: '#f59e0b', fontWeight: 600 }}>
+                            {baseLopDays}d LOP
+                          </div>
+                          {suddenLeaveCount > 0 && (
+                            <div style={{ fontSize: '0.68rem', color: '#f87171', marginTop: '1px' }}>
+                              ({suddenLeaveCount} sudden)
+                            </div>
+                          )}
+                        </>
                       ) : (
                         <span className="text-muted">0</span>
                       )}

@@ -1994,6 +1994,20 @@ export async function getPayrollData(month: number, year: number) {
       (p as any).lateCount = count;
       (p as any).totalLateMinutes = totalMinutes;
     }
+
+    // Count unapproved/sudden absent days (status = ABSENT) per employee for LOP display
+    const absentGroups = await prisma.attendanceDaily.groupBy({
+      by: ['employeeId'],
+      where: {
+        date: { gte: startDate, lte: endDate },
+        status: 'ABSENT',
+      },
+      _count: { _all: true },
+    });
+    const absentCountMap = new Map(absentGroups.map((g) => [g.employeeId, g._count._all]));
+    for (const p of payrolls) {
+      (p as any).suddenLeaveCount = absentCountMap.get(p.employeeId) || 0;
+    }
   } catch (lateErr) {
     console.warn('Could not query late attendance counts:', lateErr);
   }
