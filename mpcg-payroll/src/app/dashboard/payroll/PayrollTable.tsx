@@ -598,9 +598,9 @@ export default function PayrollTable({
                     <td className="text-right">{Number(p.presentDays)}</td>
                     <td
                       className="text-right"
-                      title={`Paid Leave: ${Number(p.paidLeaveDays || 0)} · Unpaid/Absent: ${Number(p.unpaidLeaveDays || 0)}`}
+                      title={`Paid Leave: ${Number(p.paidLeaveDays || 0)} · Unpaid/Absent: ${Math.round((baseLopDays + rawSuddenDays) * 10) / 10}`}
                     >
-                      {Number(p.paidLeaveDays || 0) + Number(p.unpaidLeaveDays || 0)}
+                      {Math.round((Number(p.paidLeaveDays || 0) + baseLopDays + rawSuddenDays) * 10) / 10}
                     </td>
                     <td className="text-right font-mono" style={{ verticalAlign: 'top' }}>
                       {Boolean((p as any).waiveLopDeduction) ? (
