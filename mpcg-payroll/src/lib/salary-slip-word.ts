@@ -87,7 +87,7 @@ export function generateSalarySlipWordHtml(props: SalarySlipWordProps): string {
     earningsList.push(['Refund of Unpaid salary (SD)', props.holdSalaryReleaseAmount]);
   }
   if (props.unusedLeaveAmount && props.unusedLeaveAmount > 0) {
-    earningsList.push(['UNUSED LEAVE', props.unusedLeaveAmount]);
+    earningsList.push(['Unused Leave', props.unusedLeaveAmount]);
   }
 
   const enabledCustomEarnings = (config.customEarnings || []).filter(e => e.enabled && (Number(e.defaultValue) || 0) > 0);
@@ -356,7 +356,7 @@ export function generateSalarySlipWordHtml(props: SalarySlipWordProps): string {
       <tr>
         <td class="label-col">Date of Joining</td>
         <td class="val-col">${formatDateDDMMYYYY(props.joiningDate)}${props.exitDate && props.exitDate !== '—' ? ` (Exit: ${formatDateDDMMYYYY(props.exitDate)})` : ''}</td>
-        <td class="label-col">Initial Salary (Fixed)</td>
+        <td class="label-col">Initial Salary</td>
         <td class="val-col">${(props.initialSalary && props.initialSalary > 0) ? `Rs. ${formatAmount(props.initialSalary)}` : '—'}</td>
       </tr>
       <tr>

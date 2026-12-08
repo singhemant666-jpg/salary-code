@@ -411,7 +411,7 @@ export function SalarySlipDocument(props: SalarySlipProps) {
     earningsList.push(['Refund of Unpaid salary (SD)', props.holdSalaryReleaseAmount]);
   }
   if (props.unusedLeaveAmount && props.unusedLeaveAmount > 0) {
-    earningsList.push(['UNUSED LEAVE', props.unusedLeaveAmount]);
+    earningsList.push(['Unused Leave', props.unusedLeaveAmount]);
   }
 
   let customEarningsTotal = 0;
@@ -540,7 +540,7 @@ export function SalarySlipDocument(props: SalarySlipProps) {
               {formatDateDDMMYYYY(props.joiningDate)}
               {props.exitDate && props.exitDate !== '—' ? ` (Exit: ${formatDateDDMMYYYY(props.exitDate)})` : ''}
             </Text>
-            <Text style={styles.empCellLabel}>Initial Salary (Fixed)</Text>
+            <Text style={styles.empCellLabel}>Initial Salary</Text>
             <Text style={[styles.empCellValue, { borderRightWidth: 0 }]}>
               {(props.initialSalary && props.initialSalary > 0) ? `Rs. ${formatAmount(props.initialSalary)}` : '—'}
             </Text>

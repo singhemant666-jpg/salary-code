@@ -580,7 +580,7 @@ export default function SalarySlipDesignerForm({ initialConfig }: { initialConfi
               <tr style={{ borderBottom: '1px solid #777' }}>
                 <td style={{ padding: '6px', fontWeight: 'bold', background: '#f3f4f6', borderRight: '1px solid #777' }}>Date of Joining</td>
                 <td style={{ padding: '6px', borderRight: '1px solid #777' }}>15/01/2024</td>
-                <td style={{ padding: '6px', fontWeight: 'bold', background: '#f3f4f6', borderRight: '1px solid #777' }}>Initial Salary (Fixed)</td>
+                <td style={{ padding: '6px', fontWeight: 'bold', background: '#f3f4f6', borderRight: '1px solid #777' }}>Initial Salary</td>
                 <td style={{ padding: '6px' }}>Rs. 38,700.00</td>
               </tr>
               <tr>
