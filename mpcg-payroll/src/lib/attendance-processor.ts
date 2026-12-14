@@ -176,8 +176,10 @@ export function processDailyPunches(
         effectiveOut = null;
       }
     } else {
-      if (!effectiveIn) effectiveIn = firstTime;
-      if (!effectiveOut) effectiveOut = lastTime;
+      // Earliest punch of the day is First IN and latest punch of the day is Last OUT
+      // (biometric devices often tag break/evening punches with IN status)
+      effectiveIn = firstTime;
+      effectiveOut = lastTime;
     }
   }
 
