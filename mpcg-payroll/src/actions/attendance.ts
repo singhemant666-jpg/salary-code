@@ -56,7 +56,7 @@ export async function importAttendance(formData: FormData): Promise<ActionResult
 
     const biometricMap = new Map<string, string>();
     const validIds = new Set<string>();
-    
+
     for (const emp of employees) {
       const bioId = (emp.biometricId || '').trim();
       const empId = (emp.employeeId || '').trim();
@@ -140,7 +140,7 @@ export async function importAttendance(formData: FormData): Promise<ActionResult
     // Validate import data across ALL sheets in the workbook
     const result = validateMultiSheetImportData(sheetsData, validIds, existingPunches);
 
-    const monthNames = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+    const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
     if (result.success.length === 0) {
       if (result.duplicates > 0) {
@@ -288,7 +288,7 @@ export async function importAttendance(formData: FormData): Promise<ActionResult
         }
       }
 
-      const monthNames = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+      const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
       processedMessage = ` and automatically processed daily attendance for ${monthNames[detectedMonth - 1]} ${detectedYear}!`;
     }
 
@@ -438,7 +438,7 @@ export async function processAttendanceInternal(month: number, year: number): Pr
           WHERE (status = 'APPROVED' OR status IS NULL)
             AND fromDate <= ${endDate} AND toDate >= ${startDate}
         `;
-      } catch (e) {}
+      } catch (e) { }
     }
 
     // Build shift override map: employeeId -> Map<dateStr, { shiftStartTime, shiftEndTime }>
@@ -468,8 +468,8 @@ export async function processAttendanceInternal(month: number, year: number): Pr
     for (const employee of activeEmployees) {
       const empStandardHours = Number(employee.standardWorkingHours) || 9;
       const empHalfDayThreshold = Number((employee as any).halfDayThreshold) || 5;
-      const empLateThreshold = (employee as any).lateThresholdMinutes !== undefined && (employee as any).lateThresholdMinutes !== null 
-        ? Number((employee as any).lateThresholdMinutes) 
+      const empLateThreshold = (employee as any).lateThresholdMinutes !== undefined && (employee as any).lateThresholdMinutes !== null
+        ? Number((employee as any).lateThresholdMinutes)
         : 10;
       const empOvertimeAfter = Number((employee as any).overtimeAfterHours) || empStandardHours;
 
@@ -688,7 +688,7 @@ export async function processAttendanceInternal(month: number, year: number): Pr
       revalidatePath('/dashboard/attendance');
       revalidatePath('/dashboard/payroll');
       revalidatePath('/portal');
-    } catch {}
+    } catch { }
     return { success: true, message: `Processed ${processed} attendance records` };
   } catch (error) {
     console.error('Process attendance error:', error);
@@ -885,7 +885,7 @@ export async function updateAttendanceStatus(
       revalidatePath('/dashboard/employees');
       revalidatePath(`/dashboard/employees/${existing.employeeId}`);
       revalidatePath('/dashboard');
-    } catch (e) {}
+    } catch (e) { }
 
     return { success: true, message: 'Attendance updated' };
   } catch (error) {
