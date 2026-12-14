@@ -1,4 +1,4 @@
-import { getEmployeeById, isEmployeeSandwichRuleEnabled, isEmployeeMissingPunchPenaltyEnabled, isEmployeeSuddenLeavePenaltyEnabled, getEmployeeClinicalSkills } from '@/actions/employees';
+import { getEmployeeById, isEmployeeSandwichRuleEnabled, isEmployeeMissingPunchPenaltyEnabled, isEmployeeSuddenLeavePenaltyEnabled, getEmployeeClinicalSkills, getSalaryStructureOtAfterShiftEnd } from '@/actions/employees';
 import { getPaidLeaveBalance } from '@/actions/payroll';
 import { formatINR, getMonthName, formatDateDDMMYYYY } from '@/lib/currency-utils';
 import { notFound } from 'next/navigation';
@@ -39,6 +39,9 @@ export default async function EmployeeDetailPage({
   const isSuddenLeavePenalty = await isEmployeeSuddenLeavePenaltyEnabled(id);
 
   const activeSalary = employee.salaryStructures.find((s: any) => s.isActive);
+  const otOnlyAfterShiftEnd = activeSalary
+    ? Boolean((activeSalary as any).otOnlyAfterShiftEnd ?? await getSalaryStructureOtAfterShiftEnd(activeSalary.id))
+    : false;
   const monthlyTotal = activeSalary
     ? Number(activeSalary.basicSalary)
     : 0;
@@ -225,6 +228,17 @@ export default async function EmployeeDetailPage({
                   label="Overtime Eligible" 
                   value={activeSalary.overtimeEligible ? 'Yes (Enabled)' : 'No (Disabled)'} 
                   color={activeSalary.overtimeEligible ? '#06b6d4' : '#ef4444'} 
+                />
+                <InfoRow 
+                  label="OT Calculation Mode" 
+                  value={
+                    !activeSalary.overtimeEligible
+                      ? (otOnlyAfterShiftEnd ? 'Disabled (Post-Shift Only Checked)' : 'Disabled')
+                      : otOnlyAfterShiftEnd
+                        ? 'Post-Shift Only (Ignores Early Arrival)'
+                        : 'Includes Early Arrival (From Arrival Time)'
+                  } 
+                  color={activeSalary.overtimeEligible && otOnlyAfterShiftEnd ? '#f59e0b' : undefined} 
                 />
                 {canTax && (
                   <>

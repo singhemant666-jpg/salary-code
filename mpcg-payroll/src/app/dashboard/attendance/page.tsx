@@ -1,7 +1,7 @@
 import { getDailyAttendance } from '@/actions/attendance';
-import { getSandwichRuleEmployeeIds } from '@/actions/employees';
+import { getSandwichRuleEmployeeIds, getActiveSalaryOtFlagsMap } from '@/actions/employees';
 import { getPayrollSettings } from '@/actions/payroll';
-import { parseTimeToMinutes } from '@/lib/attendance-processor';
+import { parseTimeToMinutes, computeDailyOvertimeMinutes, computeOtEligibleDayMinutes } from '@/lib/attendance-processor';
 import { prisma } from '@/lib/prisma';
 import Link from 'next/link';
 import AttendanceFilters from './AttendanceFilters';
@@ -391,6 +391,45 @@ export default async function AttendancePage({
   // Total Combined Working Minutes
   const totalWorkingMinutes = totalFullWorkingMinutes + totalHalfDayMinutes;
 
+  const salaryOtFlagsMap = await getActiveSalaryOtFlagsMap();
+
+  const resolveRecordOtContext = (rec: any) => {
+    const empDbId = rec.employeeId || rec.employee?.id;
+    const empCode = rec.employee?.employeeId;
+    const dateStr = rec.date.toISOString().split('T')[0];
+    const overrideInfo =
+      shiftOverrideMap.get(`${empDbId}_${dateStr}`) ||
+      (empCode ? shiftOverrideMap.get(`${empCode}_${dateStr}`) : undefined);
+    const flags = salaryOtFlagsMap.get(empDbId);
+    const isPostShiftOtOnly = Boolean(flags && flags.overtimeEligible && flags.otOnlyAfterShiftEnd);
+    const isOffDay = Boolean(
+      rec.remarks?.includes('Worked on holiday') ||
+      rec.remarks?.includes('Worked on weekly off')
+    );
+    return {
+      isPostShiftOtOnly,
+      isOffDay,
+      shiftStartTime: overrideInfo?.shiftStartTime || rec.employee?.shiftStartTime || '09:00',
+      shiftEndTime: overrideInfo?.shiftEndTime || rec.employee?.shiftEndTime || '18:00',
+      stdMins: Math.round(Number(rec.employee?.standardWorkingHours || 9) * 60),
+    };
+  };
+
+  const totalOtEligibleMinutes = [...fullPresentAttendance, ...halfDayAttendance].reduce((sum: number, rec: any) => {
+    const recMinutes = timeHHMMToMinutes(Number(rec.workingHours || 0));
+    const ctx = resolveRecordOtContext(rec);
+    return sum + computeOtEligibleDayMinutes({
+      recMinutes,
+      firstIn: rec.firstIn,
+      lastOut: rec.lastOut,
+      shiftStartTime: ctx.shiftStartTime,
+      shiftEndTime: ctx.shiftEndTime,
+      stdMins: ctx.stdMins,
+      isPostShiftOtOnly: ctx.isPostShiftOtOnly,
+      isOffDay: ctx.isOffDay,
+    });
+  }, 0);
+
   const fullPresentCount = fullPresentAttendance.length;
   const presentCount = fullPresentCount;
   // Total physical days present at work (includes missing punch where employee attended work)
@@ -411,8 +450,8 @@ export default async function AttendancePage({
   // Expected minutes calculated for days with logged shift hours (matches payroll expected hours)
   const expectedMinutes = Math.round(daysWithLoggedHours * standardHours * 60); // e.g., 23 × 9 × 60 = 12,420 mins
 
-  // Overtime calculation: Total Working Minutes (including half day) - Expected Minutes (if > 0)
-  const overtimeMinutes = Math.max(0, totalWorkingMinutes - expectedMinutes);
+  // Overtime calculation: OT-eligible Working Minutes (including half day) - Expected Minutes (if > 0)
+  const overtimeMinutes = Math.max(0, totalOtEligibleMinutes - expectedMinutes);
 
   // Short Working Hours: Expected Minutes - Total Working Minutes (if > 0)
   const shortWorkingMinutes = Math.max(0, expectedMinutes - totalWorkingMinutes);
@@ -713,6 +752,22 @@ export default async function AttendancePage({
                 const empCode = rec.employee?.employeeId;
                 const dateStr = rec.date.toISOString().split('T')[0];
                 const overrideInfo = shiftOverrideMap.get(`${empDbId}_${dateStr}`) || (empCode ? shiftOverrideMap.get(`${empCode}_${dateStr}`) : undefined);
+                const otCtx = resolveRecordOtContext(rec);
+                const rowOtHours =
+                  otCtx.isPostShiftOtOnly && !rec.isManuallyEdited && rec.firstIn && rec.lastOut
+                    ? minutesToTimeHHMM(
+                        computeDailyOvertimeMinutes({
+                          firstIn: rec.firstIn,
+                          lastOut: rec.lastOut,
+                          totalPhysicalMins: timeHHMMToMinutes(Number(rec.workingHours || 0)),
+                          shiftStartTime: otCtx.shiftStartTime,
+                          shiftEndTime: otCtx.shiftEndTime,
+                          shiftMinsThreshold: otCtx.stdMins,
+                          otOnlyAfterShiftEnd: true,
+                          isOffDay: otCtx.isOffDay,
+                        })
+                      )
+                    : Number(rec.overtimeHours || 0);
 
                 return (
                   <tr key={rec.id}>
@@ -818,12 +873,12 @@ export default async function AttendancePage({
                         }
                       })()}
                     </td>
-                    <td className="text-sm font-mono" style={{ color: Number(rec.overtimeHours) > 0 ? '#06b6d4' : '#64748b' }}>
-                      {Number(rec.overtimeHours) > 0 ? (
+                    <td className="text-sm font-mono" style={{ color: rowOtHours > 0 ? '#06b6d4' : '#64748b' }}>
+                      {rowOtHours > 0 ? (
                         <span>
-                          {hhmmToHHMMString(rec.overtimeHours)}
+                          {hhmmToHHMMString(rowOtHours)}
                           <span className="text-xs" style={{ marginLeft: '4px', opacity: 0.8 }}>
-                            ({hhmmToReadableString(rec.overtimeHours)} • {timeHHMMToMinutes(Number(rec.overtimeHours))}m)
+                            ({hhmmToReadableString(rowOtHours)} • {timeHHMMToMinutes(rowOtHours)}m)
                           </span>
                         </span>
                       ) : '—'}

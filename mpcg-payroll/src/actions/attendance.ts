@@ -10,10 +10,14 @@ import {
   validateImportData,
   validateMultiSheetImportData,
   processDailyPunches,
+  computeDailyOvertimeMinutes,
+  hhmmToMinutes,
+  minutesToHHMM,
   type RawPunch,
   type AttendanceSettings,
 } from '@/lib/attendance-processor';
 import { getPayrollSettings, calculateEmployeePayrollInternal } from '@/actions/payroll';
+import { getActiveSalaryOtFlagsMap } from '@/actions/employees';
 import type { ActionResult } from '@/types';
 import { hasPermission } from '@/lib/permissions';
 
@@ -271,9 +275,12 @@ export async function importAttendance(formData: FormData): Promise<ActionResult
 
       // If matrix import provided exact pre-calculated Working Hrs and O.Times Hrs directly from sheet rows, apply them
       if (result.presetDailyMap && result.presetDailyMap.size > 0) {
+        const otFlagsMap = await getActiveSalaryOtFlagsMap();
         for (const [key, preset] of Array.from(result.presetDailyMap.entries())) {
           const [empCode, dateStr] = key.split('_');
           const empDbId = biometricMap.get(empCode) || empCode;
+          const empOtFlags = otFlagsMap.get(empDbId);
+          const isPostShiftOtOnly = Boolean(empOtFlags && empOtFlags.overtimeEligible && empOtFlags.otOnlyAfterShiftEnd);
 
           await prisma.attendanceDaily.updateMany({
             where: {
@@ -282,7 +289,7 @@ export async function importAttendance(formData: FormData): Promise<ActionResult
             },
             data: {
               workingHours: preset.workingHours,
-              overtimeHours: preset.overtimeHours,
+              ...(isPostShiftOtOnly ? {} : { overtimeHours: preset.overtimeHours }),
             },
           });
         }
@@ -335,6 +342,7 @@ export async function processAttendance(month: number, year: number): Promise<Ac
 export async function processAttendanceInternal(month: number, year: number): Promise<ActionResult> {
   try {
     const settings = await getPayrollSettings();
+    const salaryOtFlagsMap = await getActiveSalaryOtFlagsMap();
     const startDate = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0));
     const endDate = new Date(Date.UTC(year, month, 0, 23, 59, 59));
 
@@ -486,6 +494,9 @@ export async function processAttendanceInternal(month: number, year: number): Pr
         const dayShiftStart = dayShiftOverride ? dayShiftOverride.shiftStartTime : ((employee as any).shiftStartTime || '09:00');
         const dayShiftEnd = dayShiftOverride ? dayShiftOverride.shiftEndTime : ((employee as any).shiftEndTime || '18:00');
 
+        const empOtFlags = salaryOtFlagsMap.get(employee.id);
+        const isPostShiftOtOnly = Boolean(empOtFlags && empOtFlags.overtimeEligible && empOtFlags.otOnlyAfterShiftEnd);
+
         const attendanceSettings: AttendanceSettings = {
           standardWorkingHours: empStandardHours,
           halfDayThreshold: empHalfDayThreshold,
@@ -494,6 +505,7 @@ export async function processAttendanceInternal(month: number, year: number): Pr
           shiftStartTime: dayShiftStart,
           shiftEndTime: dayShiftEnd,
           weeklyOffDays: settings.weekly_off_days,
+          otOnlyAfterShiftEnd: isPostShiftOtOnly,
         };
 
         // Check if leave exists
@@ -573,7 +585,21 @@ export async function processAttendanceInternal(month: number, year: number): Pr
           workingHours = Number(existingDaily.workingHours) || 0;
           lateMinutes = existingDaily.lateMinutes || 0;
           earlyDeparture = existingDaily.earlyDeparture || 0;
-          overtimeHours = Number(existingDaily.overtimeHours) || 0;
+          overtimeHours =
+            existingDaily.firstIn && existingDaily.lastOut && !existingDaily.isManuallyEdited
+              ? minutesToHHMM(
+                  computeDailyOvertimeMinutes({
+                    firstIn: existingDaily.firstIn,
+                    lastOut: existingDaily.lastOut,
+                    totalPhysicalMins: hhmmToMinutes(workingHours),
+                    shiftStartTime: dayShiftStart,
+                    shiftEndTime: dayShiftEnd,
+                    shiftMinsThreshold: Math.round(empStandardHours * 60),
+                    otOnlyAfterShiftEnd: isPostShiftOtOnly,
+                    isOffDay: isHoliday || isWeeklyOff,
+                  })
+                )
+              : (Number(existingDaily.overtimeHours) || 0);
           punchRemarks = existingDaily.remarks;
         } else if (isSudden) {
           // Sudden Leave with NO punches is strictly ABSENT

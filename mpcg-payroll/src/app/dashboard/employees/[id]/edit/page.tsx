@@ -1,4 +1,4 @@
-import { getEmployeeById, isEmployeeSandwichRuleEnabled, isEmployeeMissingPunchPenaltyEnabled, isEmployeeSuddenLeavePenaltyEnabled, getEmployeeOpeningPaidLeavesUsed, getEmployeeClinicalSkills } from '@/actions/employees';
+import { getEmployeeById, isEmployeeSandwichRuleEnabled, isEmployeeMissingPunchPenaltyEnabled, isEmployeeSuddenLeavePenaltyEnabled, getEmployeeOpeningPaidLeavesUsed, getEmployeeClinicalSkills, getSalaryStructureOtAfterShiftEnd } from '@/actions/employees';
 import { notFound, redirect } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
@@ -39,7 +39,12 @@ export default async function EditEmployeePage({
     otherAllowance: 0,
     incentiveEligible: false,
     overtimeEligible: true,
+    otOnlyAfterShiftEnd: false,
   };
+
+  const resolvedOtOnlyAfterShiftEnd = activeSalary.id
+    ? Boolean((activeSalary as any).otOnlyAfterShiftEnd ?? await getSalaryStructureOtAfterShiftEnd(activeSalary.id))
+    : false;
 
   const plainEmployee = {
     ...employee,
@@ -50,6 +55,7 @@ export default async function EditEmployeePage({
     initialSalary: activeSalary.initialSalary !== null && activeSalary.initialSalary !== undefined ? Number(activeSalary.initialSalary) : null,
     incentiveEligible: Boolean(activeSalary.incentiveEligible),
     overtimeEligible: Boolean(activeSalary.overtimeEligible),
+    otOnlyAfterShiftEnd: resolvedOtOnlyAfterShiftEnd,
     salaryEffectiveDate: activeSalary.effectiveDate
       ? new Date(activeSalary.effectiveDate).toISOString().split('T')[0]
       : (employee.joiningDate ? new Date(employee.joiningDate).toISOString().split('T')[0] : ''),

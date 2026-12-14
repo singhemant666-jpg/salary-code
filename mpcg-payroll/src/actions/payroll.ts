@@ -7,10 +7,10 @@ import { createAuditLog, getChangedFields, formatUserIdentity } from '@/lib/audi
 import { revalidatePath } from 'next/cache';
 import { calculatePayroll, isDefaultTdsDesignation, isDoctorProfession } from '@/lib/salary-calculator';
 import { getDaysInMonth, timeHHMMToMinutes, minutesToDecimalHours, getMonthName, excelRound } from '@/lib/currency-utils';
-import { minutesToHHMM, parseTimeToMinutes } from '@/lib/attendance-processor';
+import { minutesToHHMM, parseTimeToMinutes, computeOtEligibleDayMinutes } from '@/lib/attendance-processor';
 import { getSalarySlipLayoutConfig } from '@/actions/salary-slip-config';
 import { getCustomDeductionAmount, isProfessionalTax } from '@/lib/pt-calculator';
-import { isEmployeeSandwichRuleEnabled, isEmployeeMissingPunchPenaltyEnabled, getEmployeeOpeningPaidLeavesUsed } from '@/actions/employees';
+import { isEmployeeSandwichRuleEnabled, isEmployeeMissingPunchPenaltyEnabled, getEmployeeOpeningPaidLeavesUsed, getSalaryStructureOtAfterShiftEnd } from '@/actions/employees';
 import path from 'path';
 import type { ActionResult, PayrollSettings, DEFAULT_SETTINGS } from '@/types';
 import { hasPermission } from '@/lib/permissions';
@@ -422,6 +422,14 @@ export async function calculateEmployeePayrollInternal(
     const salary = await getSalaryStructureForPayrollPeriod(payroll.employeeId, payroll.month, payroll.year);
     if (!salary) return { success: false, message: 'No salary structure found for this period' };
 
+    // Overtime is enabled by default for every employee unless explicitly disabled (false).
+    // Post-shift-only OT activates only when BOTH overtimeEligible and otOnlyAfterShiftEnd are enabled.
+    const isOvertimeEligible = salary.overtimeEligible !== false;
+    const salaryOtOnlyAfterShiftEnd = Boolean(
+      (salary as any).otOnlyAfterShiftEnd ?? await getSalaryStructureOtAfterShiftEnd(salary.id)
+    );
+    const isPostShiftOtOnly = isOvertimeEligible && salaryOtOnlyAfterShiftEnd;
+
     // Get attendance summary for this month
     const startDate = new Date(Date.UTC(payroll.year, payroll.month - 1, 1, 0, 0, 0));
     const endDate = new Date(Date.UTC(payroll.year, payroll.month, 0, 23, 59, 59, 999));
@@ -495,6 +503,7 @@ export async function calculateEmployeePayrollInternal(
     let missingPunchDays = 0;
     let totalOvertimeMinutes = 0;
     let totalWorkingMinutes = 0;       // Accumulated in MINUTES (correct base-60 math)
+    let totalOtEligibleMinutes = 0;    // Respects post-shift OT rule when both OT flags are enabled
     let totalFullWorkingMinutes = 0;   // Only full-present days (excludes half days)
     let totalHalfDayMinutes = 0;       // Only half-day hours
 
@@ -533,14 +542,19 @@ export async function calculateEmployeePayrollInternal(
       });
     } catch (e) {}
 
-    const payrollOverrideMap = new Map<string, string>();
+    const payrollOverrideMap = new Map<string, { shiftStartTime: string; shiftEndTime: string }>();
     for (const ov of empShiftOverrides) {
       const from = new Date(Math.max(new Date(ov.fromDate).getTime(), startDate.getTime()));
       const to = new Date(Math.min(new Date(ov.toDate).getTime(), endDate.getTime()));
       for (let d = new Date(from); d <= to; d.setUTCDate(d.getUTCDate() + 1)) {
-        payrollOverrideMap.set(d.toISOString().split('T')[0], ov.shiftStartTime);
+        payrollOverrideMap.set(d.toISOString().split('T')[0], {
+          shiftStartTime: ov.shiftStartTime,
+          shiftEndTime: ov.shiftEndTime,
+        });
       }
     }
+
+    const empStdShiftMins = Math.round(Number(payroll.employee.standardWorkingHours || 9) * 60);
 
     for (const rec of attendanceRecords) {
       let lateMins = Number(rec.lateMinutes || 0);
@@ -548,10 +562,12 @@ export async function calculateEmployeePayrollInternal(
       const recDateStr = recDate.toISOString().split('T')[0];
 
       // If shift override exists for this date and employee, calculate late minutes against the override shift
-      const overrideStart = payrollOverrideMap.get(recDateStr);
-      if (overrideStart && rec.firstIn) {
+      const overrideForDate = payrollOverrideMap.get(recDateStr);
+      const recShiftStart = overrideForDate?.shiftStartTime || (payroll.employee as any).shiftStartTime || '09:00';
+      const recShiftEnd = overrideForDate?.shiftEndTime || (payroll.employee as any).shiftEndTime || '18:00';
+      if (overrideForDate?.shiftStartTime && rec.firstIn) {
         const inM = parseTimeToMinutes(rec.firstIn);
-        const ovStartM = parseTimeToMinutes(overrideStart);
+        const ovStartM = parseTimeToMinutes(overrideForDate.shiftStartTime);
         if (inM !== null && ovStartM !== null) {
           lateMins = Math.max(0, inM - ovStartM);
         }
@@ -582,6 +598,17 @@ export async function calculateEmployeePayrollInternal(
         ? 0 
         : timeHHMMToMinutes(Number(rec.workingHours || 0));
 
+      const otEligibleRecMinutes = computeOtEligibleDayMinutes({
+        recMinutes,
+        firstIn: rec.firstIn,
+        lastOut: rec.lastOut,
+        shiftStartTime: recShiftStart,
+        shiftEndTime: recShiftEnd,
+        stdMins: empStdShiftMins,
+        isPostShiftOtOnly,
+        isOffDay: isHolidayDate || isWeeklyOffDate,
+      });
+
       // CRITICAL FIX: Weekly Offs (e.g. Sunday) and Company Holidays are non-working days.
       // If employee has 0 working minutes on these days, they must NEVER be penalized as UNPAID_LEAVE or ABSENT!
       if (!isBeforeJoining && !isAfterExit && recMinutes === 0) {
@@ -604,12 +631,14 @@ export async function calculateEmployeePayrollInternal(
           presentDays++;
           totalFullWorkingMinutes += recMinutes;
           totalWorkingMinutes += recMinutes;
+          totalOtEligibleMinutes += otEligibleRecMinutes;
           break;
         case 'HALF_DAY':
           halfDayDays++;
           presentDays++;
           totalHalfDayMinutes += recMinutes;
           totalWorkingMinutes += recMinutes;
+          totalOtEligibleMinutes += otEligibleRecMinutes;
           break;
         case 'PAID_LEAVE':
           paidLeaveDays++;
@@ -694,9 +723,9 @@ export async function calculateEmployeePayrollInternal(
     const expectedPresentMinutes = totalPhysicalPresentDays * empStandardWorkingHours * 60;
     
     const avgWorkingHours = presentDays > 0 ? (totalWorkingHours / presentDays) : 0;
-    // Method 1: Net Overtime in exact minutes: Total working minutes minus expected present minutes
-    const netOvertimeMinutes = totalWorkingMinutes > expectedPresentMinutes 
-      ? totalWorkingMinutes - expectedPresentMinutes 
+    // Method 1: Net Overtime in exact minutes: OT-eligible working minutes minus expected present minutes
+    const netOvertimeMinutes = totalOtEligibleMinutes > expectedPresentMinutes 
+      ? totalOtEligibleMinutes - expectedPresentMinutes 
       : 0;
     const totalOvertimeHoursDecimal = Math.round((netOvertimeMinutes / 60) * 100) / 100;
 
@@ -944,9 +973,6 @@ export async function calculateEmployeePayrollInternal(
     }
 
     const holdSalaryReleaseAmount = Number((payroll as any).holdSalaryReleaseAmount || 0);
-
-    // Overtime is enabled by default for every employee unless explicitly disabled (false)
-    const isOvertimeEligible = salary.overtimeEligible !== false;
 
     const result = calculatePayroll({
       salaryStructure: {

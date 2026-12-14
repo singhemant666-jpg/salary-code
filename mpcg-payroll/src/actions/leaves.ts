@@ -6,6 +6,7 @@ import { auth } from '@/lib/auth';
 import { revalidatePath } from 'next/cache';
 import type { ActionResult } from '@/types';
 import { calculateEmployeePayrollInternal } from '@/actions/payroll';
+import { getSalaryStructureOtAfterShiftEnd } from '@/actions/employees';
 import {
   processDailyPunches,
   type AttendanceSettings,
@@ -891,6 +892,15 @@ async function cleanupLeaveFromAttendance(leave: any) {
   const empJoiningDate = employee?.joiningDate ? new Date(employee.joiningDate) : null;
   const empJoiningDateStr = empJoiningDate ? empJoiningDate.toISOString().split('T')[0] : null;
 
+  const activeSalary = await prisma.employeeSalaryStructure.findFirst({
+    where: { employeeId: leave.employeeId, isActive: true },
+    orderBy: [{ effectiveDate: 'desc' }, { createdAt: 'desc' }],
+  });
+  const isPostShiftOtOnly = activeSalary
+    ? activeSalary.overtimeEligible !== false &&
+      Boolean((activeSalary as any).otOnlyAfterShiftEnd ?? await getSalaryStructureOtAfterShiftEnd(activeSalary.id))
+    : false;
+
   for (let d = new Date(leave.fromDate); d <= leave.toDate; d.setDate(d.getDate() + 1)) {
     const dayDate = new Date(d);
     const dateStr = dayDate.toISOString().split('T')[0];
@@ -976,6 +986,7 @@ async function cleanupLeaveFromAttendance(leave: any) {
       shiftStartTime: dayShiftStart,
       shiftEndTime: dayShiftEnd,
       weeklyOffDays: Array.from(weeklyOffDays),
+      otOnlyAfterShiftEnd: isPostShiftOtOnly,
     };
 
     const isHoliday = holidayMap.has(dateStr);

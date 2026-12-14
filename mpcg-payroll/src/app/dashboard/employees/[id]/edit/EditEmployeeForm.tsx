@@ -56,6 +56,7 @@ interface EditEmployeeFormProps {
     initialSalary: number | null;
     incentiveEligible: boolean;
     overtimeEligible: boolean;
+    otOnlyAfterShiftEnd?: boolean;
     suddenLeavePenalty: boolean;
     holdSalaryOnJoining?: boolean;
     strictLateRule?: boolean;
@@ -105,6 +106,12 @@ export default function EditEmployeeForm({
   const [ptApplicable, setPtApplicable] = useState<boolean>(
     employee.ptApplicable !== undefined ? Boolean(employee.ptApplicable) : true
   );
+  const [overtimeEligible, setOvertimeEligible] = useState<boolean>(
+    employee.overtimeEligible !== undefined ? Boolean(employee.overtimeEligible) : true
+  );
+  const [otOnlyAfterShiftEnd, setOtOnlyAfterShiftEnd] = useState<boolean>(
+    Boolean(employee.otOnlyAfterShiftEnd)
+  );
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -123,7 +130,8 @@ export default function EditEmployeeForm({
     formData.set('suddenLeavePenalty', suddenLeavePenalty ? 'true' : 'false');
     formData.set('holdSalaryOnJoining', (form.elements.namedItem('holdSalaryOnJoining') as HTMLInputElement)?.checked ? 'true' : 'false');
     formData.set('incentiveEligible', (form.elements.namedItem('incentiveEligible') as HTMLInputElement)?.checked ? 'true' : 'false');
-    formData.set('overtimeEligible', (form.elements.namedItem('overtimeEligible') as HTMLInputElement)?.checked ? 'true' : 'false');
+    formData.set('overtimeEligible', overtimeEligible ? 'true' : 'false');
+    formData.set('otOnlyAfterShiftEnd', otOnlyAfterShiftEnd ? 'true' : 'false');
 
     const result = await updateEmployee(employee.id, formData);
 
@@ -528,9 +536,38 @@ export default function EditEmployeeForm({
           </div>
           <div className="form-group" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
             <div className="form-checkbox-group">
-              <input name="overtimeEligible" type="checkbox" value="true" className="form-checkbox" id="overtimeEligible" defaultChecked={employee.overtimeEligible} />
+              <input
+                name="overtimeEligible"
+                type="checkbox"
+                value="true"
+                className="form-checkbox"
+                id="overtimeEligible"
+                checked={overtimeEligible}
+                onChange={(e) => setOvertimeEligible(e.target.checked)}
+              />
               <label htmlFor="overtimeEligible" className="form-label" style={{ marginBottom: 0 }}>Overtime Eligible</label>
             </div>
+          </div>
+          <div className="form-group" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
+            <div className="form-checkbox-group">
+              <input
+                name="otOnlyAfterShiftEnd"
+                type="checkbox"
+                value="true"
+                className="form-checkbox"
+                id="otOnlyAfterShiftEnd"
+                checked={otOnlyAfterShiftEnd}
+                onChange={(e) => setOtOnlyAfterShiftEnd(e.target.checked)}
+              />
+              <label htmlFor="otOnlyAfterShiftEnd" className="form-label" style={{ marginBottom: 0 }}>
+                OT Only After Shift End
+              </label>
+            </div>
+            <span className="form-hint" style={{ fontSize: '0.7rem', color: otOnlyAfterShiftEnd && !overtimeEligible ? '#f59e0b' : 'var(--text-secondary)', marginTop: '0.25rem', lineHeight: '1.3' }}>
+              {otOnlyAfterShiftEnd && !overtimeEligible
+                ? 'Requires "Overtime Eligible" checked to take effect.'
+                : 'If both OT boxes are ticked, early arrival before shift start is excluded; only hours after shift ends count as OT.'}
+            </span>
           </div>
           <div className="form-group" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
             <div className="form-checkbox-group">
@@ -718,6 +755,8 @@ export default function EditEmployeeForm({
       <input type="hidden" name="conveyance" value={employee.conveyance} />
       <input type="hidden" name="otherAllowance" value={employee.otherAllowance} />
       <input type="hidden" name="salaryEffectiveDate" value={employee.salaryEffectiveDate || ''} />
+      <input type="hidden" name="overtimeEligible" value={employee.overtimeEligible ? 'true' : 'false'} />
+      <input type="hidden" name="otOnlyAfterShiftEnd" value={employee.otOnlyAfterShiftEnd ? 'true' : 'false'} />
       <input type="hidden" name="bankName" value={employee.bankName || ''} />
       <input type="hidden" name="accountNumber" value={employee.accountNumber || ''} />
       <input type="hidden" name="ifscCode" value={employee.ifscCode || ''} />

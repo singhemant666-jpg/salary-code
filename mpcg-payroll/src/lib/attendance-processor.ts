@@ -66,6 +66,107 @@ export interface AttendanceSettings {
   shiftStartTime: string;           // e.g., "09:00"
   shiftEndTime: string;             // e.g., "18:00"
   weeklyOffDays: number[];          // e.g., [0] for Sunday (0=Sun, 6=Sat)
+  otOnlyAfterShiftEnd?: boolean;    // If true (with overtimeEligible), ignore pre-shift early arrival for OT
+}
+
+/**
+ * Calculate overtime minutes for a single day.
+ * - Default (otOnlyAfterShiftEnd = false): any worked minutes beyond shiftMinsThreshold count as OT (including early arrival).
+ * - Post-shift only (otOnlyAfterShiftEnd = true): OT starts from shiftStartTime (early arrival before shiftStartTime
+ *   is excluded) and only minutes worked past the shift end threshold count as OT.
+ * - On weekly off / holiday (isOffDay = true): all worked minutes count as OT.
+ */
+export function computeDailyOvertimeMinutes(params: {
+  firstIn?: string | null;
+  lastOut?: string | null;
+  totalPhysicalMins: number;
+  shiftStartTime?: string | null;
+  shiftEndTime?: string | null;
+  shiftMinsThreshold: number;
+  otOnlyAfterShiftEnd: boolean;
+  isOffDay?: boolean;
+}): number {
+  const {
+    firstIn,
+    lastOut,
+    totalPhysicalMins,
+    shiftStartTime,
+    shiftEndTime,
+    shiftMinsThreshold,
+    otOnlyAfterShiftEnd,
+    isOffDay = false,
+  } = params;
+
+  if (totalPhysicalMins <= 0) return 0;
+  if (isOffDay) return totalPhysicalMins;
+
+  if (!otOnlyAfterShiftEnd) {
+    return totalPhysicalMins > shiftMinsThreshold ? totalPhysicalMins - shiftMinsThreshold : 0;
+  }
+
+  const inMins = parseTimeToMinutes(firstIn);
+  const outMins = parseTimeToMinutes(lastOut);
+  const shiftStartMins = parseTimeToMinutes(shiftStartTime);
+  const shiftEndMins = parseTimeToMinutes(shiftEndTime);
+
+  if (inMins !== null && outMins !== null && shiftStartMins !== null && outMins >= inMins) {
+    const effectiveStart = Math.max(inMins, shiftStartMins);
+    const fromShiftStartMins = Math.max(0, outMins - effectiveStart);
+    const effectiveShiftEnd =
+      shiftEndMins !== null && shiftEndMins > shiftStartMins + shiftMinsThreshold
+        ? shiftEndMins
+        : shiftStartMins + shiftMinsThreshold;
+    const postShiftMins = Math.max(0, outMins - effectiveShiftEnd);
+    return Math.max(0, Math.min(fromShiftStartMins - shiftMinsThreshold, postShiftMins));
+  }
+
+  return totalPhysicalMins > shiftMinsThreshold ? totalPhysicalMins - shiftMinsThreshold : 0;
+}
+
+/**
+ * Calculate OT-eligible working minutes for a single day when accumulating monthly net overtime
+ * (totalOtEligibleMinutes - expectedPresentMinutes).
+ * - Default (isPostShiftOtOnly = false): returns physical worked minutes (recMinutes).
+ * - Post-shift only (isPostShiftOtOnly = true): early pre-shift arrival minutes do not count toward excess OT
+ *   above standard daily shift minutes (stdMins), while shortfalls (<= stdMins) and off-days remain unchanged.
+ */
+export function computeOtEligibleDayMinutes(params: {
+  recMinutes: number;
+  firstIn?: string | null;
+  lastOut?: string | null;
+  shiftStartTime?: string | null;
+  shiftEndTime?: string | null;
+  stdMins: number;
+  isPostShiftOtOnly: boolean;
+  isOffDay?: boolean;
+}): number {
+  const {
+    recMinutes,
+    firstIn,
+    lastOut,
+    shiftStartTime,
+    shiftEndTime,
+    stdMins,
+    isPostShiftOtOnly,
+    isOffDay = false,
+  } = params;
+
+  if (!isPostShiftOtOnly || isOffDay || recMinutes <= stdMins) {
+    return recMinutes;
+  }
+
+  const extraOtMins = computeDailyOvertimeMinutes({
+    firstIn,
+    lastOut,
+    totalPhysicalMins: recMinutes,
+    shiftStartTime,
+    shiftEndTime,
+    shiftMinsThreshold: stdMins,
+    otOnlyAfterShiftEnd: true,
+    isOffDay: false,
+  });
+
+  return stdMins + extraOtMins;
 }
 
 export interface DailyAttendanceResult {
@@ -226,16 +327,21 @@ export function processDailyPunches(
     }
   }
 
-  // Calculate overtime (ONLY extra time worked OVER standard shift hours e.g. 9.0h)
-  let overtimeHours = 0;
+  // Calculate overtime (ONLY extra time worked OVER standard shift hours e.g. 9.0h;
+  // when otOnlyAfterShiftEnd is active, early morning arrival before shiftStartTime is ignored)
   const shiftHoursThreshold = settings.standardWorkingHours || settings.overtimeAfterHours || 9;
   const shiftMinsThreshold = Math.round(shiftHoursThreshold * 60);
-  if (totalMins > shiftMinsThreshold) {
-    const extraMins = totalMins - shiftMinsThreshold;
-    const otHrs = Math.floor(extraMins / 60);
-    const otMins = extraMins % 60;
-    overtimeHours = Math.round((otHrs + otMins / 100) * 100) / 100;
-  }
+  const otTotalMins = computeDailyOvertimeMinutes({
+    firstIn: effectiveIn,
+    lastOut: effectiveOut,
+    totalPhysicalMins: totalMins,
+    shiftStartTime: settings.shiftStartTime,
+    shiftEndTime: settings.shiftEndTime,
+    shiftMinsThreshold,
+    otOnlyAfterShiftEnd: Boolean(settings.otOnlyAfterShiftEnd),
+    isOffDay: false,
+  });
+  let overtimeHours = minutesToHHMM(otTotalMins);
 
   // Determine status
   let status: AttendanceStatusType;

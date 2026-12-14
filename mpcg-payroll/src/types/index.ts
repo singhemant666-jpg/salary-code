@@ -52,6 +52,7 @@ export interface EmployeeWithSalary {
     otherAllowance: number;
     incentiveEligible: boolean;
     overtimeEligible: boolean;
+    otOnlyAfterShiftEnd?: boolean;
     effectiveDate: Date;
   }[];
 }

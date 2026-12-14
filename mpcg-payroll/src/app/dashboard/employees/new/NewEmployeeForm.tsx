@@ -37,6 +37,8 @@ export default function NewEmployeeForm({
   const [ptManuallyChanged, setPtManuallyChanged] = useState(false);
 
   const [suddenLeavePenalty, setSuddenLeavePenalty] = useState<boolean>(true);
+  const [overtimeEligible, setOvertimeEligible] = useState<boolean>(true);
+  const [otOnlyAfterShiftEnd, setOtOnlyAfterShiftEnd] = useState<boolean>(false);
 
   const isDocOrPhysio = isDefaultTdsDesignation(designation);
 
@@ -74,7 +76,8 @@ export default function NewEmployeeForm({
     if (canSalary) {
       formData.set('holdSalaryOnJoining', (form.elements.namedItem('holdSalaryOnJoining') as HTMLInputElement)?.checked ? 'true' : 'false');
       formData.set('incentiveEligible', (form.elements.namedItem('incentiveEligible') as HTMLInputElement)?.checked ? 'true' : 'false');
-      formData.set('overtimeEligible', (form.elements.namedItem('overtimeEligible') as HTMLInputElement)?.checked ? 'true' : 'false');
+      formData.set('overtimeEligible', overtimeEligible ? 'true' : 'false');
+      formData.set('otOnlyAfterShiftEnd', otOnlyAfterShiftEnd ? 'true' : 'false');
     }
 
     const res = await createEmployee(formData);
@@ -408,9 +411,38 @@ export default function NewEmployeeForm({
               </div>
               <div className="form-group" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
                 <div className="form-checkbox-group">
-                  <input name="overtimeEligible" type="checkbox" value="true" className="form-checkbox" id="overtimeEligible" defaultChecked={true} />
+                  <input
+                    name="overtimeEligible"
+                    type="checkbox"
+                    value="true"
+                    className="form-checkbox"
+                    id="overtimeEligible"
+                    checked={overtimeEligible}
+                    onChange={(e) => setOvertimeEligible(e.target.checked)}
+                  />
                   <label htmlFor="overtimeEligible" className="form-label" style={{ marginBottom: 0 }}>Overtime Eligible</label>
                 </div>
+              </div>
+              <div className="form-group" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
+                <div className="form-checkbox-group">
+                  <input
+                    name="otOnlyAfterShiftEnd"
+                    type="checkbox"
+                    value="true"
+                    className="form-checkbox"
+                    id="otOnlyAfterShiftEnd"
+                    checked={otOnlyAfterShiftEnd}
+                    onChange={(e) => setOtOnlyAfterShiftEnd(e.target.checked)}
+                  />
+                  <label htmlFor="otOnlyAfterShiftEnd" className="form-label" style={{ marginBottom: 0 }}>
+                    OT Only After Shift End
+                  </label>
+                </div>
+                <span className="form-hint" style={{ fontSize: '0.7rem', color: otOnlyAfterShiftEnd && !overtimeEligible ? '#f59e0b' : 'var(--text-secondary)', marginTop: '0.25rem', lineHeight: '1.3' }}>
+                  {otOnlyAfterShiftEnd && !overtimeEligible
+                    ? 'Requires "Overtime Eligible" checked to take effect.'
+                    : 'If both OT boxes are ticked, early arrival before shift start is excluded; only hours after shift ends count as OT.'}
+                </span>
               </div>
               <div className="form-group" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
                 <div className="form-checkbox-group">

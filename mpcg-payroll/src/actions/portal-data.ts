@@ -7,6 +7,8 @@ import { generateSalarySlipToken } from '@/lib/salary-slip-token';
 import { getPortalNoticesForEmployee } from './portal-notices';
 import { revalidatePath } from 'next/cache';
 import { timeHHMMToMinutes, minutesToReadableString } from '@/lib/currency-utils';
+import { computeDailyOvertimeMinutes, computeOtEligibleDayMinutes } from '@/lib/attendance-processor';
+import { getSalaryStructureOtAfterShiftEnd } from './employees';
 import { syncLeaveToAttendance, recalculatePayrollsForEmployeeRange } from './leaves';
 
 const MONTH_NAMES = [
@@ -133,7 +135,7 @@ export async function getPortalDashboardData(month?: number, year?: number) {
   const startOfMonth = new Date(Date.UTC(targetYear, targetMonth - 1, 1));
   const endOfMonth = new Date(Date.UTC(targetYear, targetMonth, 0, 23, 59, 59, 999));
 
-  const [rawAttendance, leaves, shiftOverrides, payrollSlips, notices] = await Promise.all([
+  const [rawAttendance, leaves, shiftOverrides, payrollSlips, notices, activeSalary] = await Promise.all([
     prisma.attendanceDaily.findMany({
       where: {
         employeeId: employee.id,
@@ -163,7 +165,30 @@ export async function getPortalDashboardData(month?: number, year?: number) {
       take: 12,
     }),
     getPortalNoticesForEmployee(employee.id),
+    prisma.employeeSalaryStructure.findFirst({
+      where: { employeeId: employee.id, isActive: true },
+      orderBy: [{ effectiveDate: 'desc' }, { createdAt: 'desc' }],
+    }),
   ]);
+
+  const portalOtEligible = activeSalary ? activeSalary.overtimeEligible !== false : true;
+  const portalOtAfterShiftEnd = activeSalary
+    ? Boolean((activeSalary as any).otOnlyAfterShiftEnd ?? await getSalaryStructureOtAfterShiftEnd(activeSalary.id))
+    : false;
+  const isPostShiftOtOnly = portalOtEligible && portalOtAfterShiftEnd;
+
+  const shiftOverrideByDate = new Map<string, { shiftStartTime: string; shiftEndTime: string }>();
+  for (const ov of shiftOverrides) {
+    if (ov.status && ov.status !== 'APPROVED' && ov.status !== 'approved') continue;
+    const from = new Date(Math.max(new Date(ov.fromDate).getTime(), startOfMonth.getTime()));
+    const to = new Date(Math.min(new Date(ov.toDate).getTime(), endOfMonth.getTime()));
+    for (let d = new Date(from); d <= to; d.setUTCDate(d.getUTCDate() + 1)) {
+      shiftOverrideByDate.set(d.toISOString().split('T')[0], {
+        shiftStartTime: ov.shiftStartTime,
+        shiftEndTime: ov.shiftEndTime,
+      });
+    }
+  }
 
   // Determine today's date in IST (UTC+5:30)
   const istDateStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }); // "YYYY-MM-DD"
@@ -194,6 +219,7 @@ export async function getPortalDashboardData(month?: number, year?: number) {
   let weeklyOffs = 0;
   let holidays = 0;
   let totalWorkingMinutes = 0;
+  let totalOtEligibleMinutes = 0;
   let daysWithLoggedHours = 0;
   let lateCount = 0;
   let totalLateMinutes = 0;
@@ -214,10 +240,32 @@ export async function getPortalDashboardData(month?: number, year?: number) {
     const hours = Number(rec.workingHours || 0);
     const workedMins = timeHHMMToMinutes(hours);
     const otFromDb = Number(rec.overtimeHours || 0);
+    const dateOverride = shiftOverrideByDate.get(dateStr);
+    const recShiftStart = dateOverride?.shiftStartTime || employee.shiftStartTime || '09:00';
+    const recShiftEnd = dateOverride?.shiftEndTime || employee.shiftEndTime || '18:00';
+    const isOffDay = Boolean(
+      rec.remarks?.includes('Worked on holiday') ||
+      rec.remarks?.includes('Worked on weekly off')
+    );
 
     // OT minutes
-    const otMins = otFromDb > 0 ? timeHHMMToMinutes(otFromDb) : (workedMins > stdMins ? workedMins - stdMins : 0);
-    const otDecimal = otFromDb > 0 ? otFromDb : (otMins > 0 ? Math.round((Math.floor(otMins / 60) + (otMins % 60) / 100) * 100) / 100 : 0);
+    const otMins =
+      isPostShiftOtOnly && !rec.isManuallyEdited && rec.firstIn && rec.lastOut
+        ? computeDailyOvertimeMinutes({
+            firstIn: rec.firstIn,
+            lastOut: rec.lastOut,
+            totalPhysicalMins: workedMins,
+            shiftStartTime: recShiftStart,
+            shiftEndTime: recShiftEnd,
+            shiftMinsThreshold: stdMins,
+            otOnlyAfterShiftEnd: true,
+            isOffDay,
+          })
+        : (otFromDb > 0 ? timeHHMMToMinutes(otFromDb) : (workedMins > stdMins ? workedMins - stdMins : 0));
+    const otDecimal =
+      isPostShiftOtOnly && !rec.isManuallyEdited && rec.firstIn && rec.lastOut
+        ? (otMins > 0 ? Math.round((Math.floor(otMins / 60) + (otMins % 60) / 100) * 100) / 100 : 0)
+        : (otFromDb > 0 ? otFromDb : (otMins > 0 ? Math.round((Math.floor(otMins / 60) + (otMins % 60) / 100) * 100) / 100 : 0));
 
     // Short working hours (applicable when employee worked, or on present/half-day, less than std hours)
     let shortMins = 0;
@@ -233,6 +281,16 @@ export async function getPortalDashboardData(month?: number, year?: number) {
       rec.status === 'HALF_DAY'
     ) {
       totalWorkingMinutes += workedMins;
+      totalOtEligibleMinutes += computeOtEligibleDayMinutes({
+        recMinutes: workedMins,
+        firstIn: rec.firstIn,
+        lastOut: rec.lastOut,
+        shiftStartTime: recShiftStart,
+        shiftEndTime: recShiftEnd,
+        stdMins,
+        isPostShiftOtOnly,
+        isOffDay,
+      });
       daysWithLoggedHours += 1;
     }
 
@@ -334,7 +392,7 @@ export async function getPortalDashboardData(month?: number, year?: number) {
   });
 
   const expectedMinutes = Math.round(daysWithLoggedHours * stdHours * 60);
-  const netOvertimeMinutes = Math.max(0, totalWorkingMinutes - expectedMinutes);
+  const netOvertimeMinutes = Math.max(0, totalOtEligibleMinutes - expectedMinutes);
   const netShortMinutes = Math.max(0, expectedMinutes - totalWorkingMinutes);
   const minsToHHMMNum = (mins: number) =>
     Math.round((Math.floor(mins / 60) + (mins % 60) / 100) * 100) / 100;

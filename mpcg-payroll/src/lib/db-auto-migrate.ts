@@ -20,6 +20,7 @@ const REQUIRED_COLUMNS: ColumnCheck[] = [
   { table: 'employees', column: 'tdsPercentage', sql: 'ALTER TABLE employees ADD COLUMN tdsPercentage DECIMAL(5,2) NOT NULL DEFAULT 10.00' },
   { table: 'employees', column: 'tdsMode', sql: 'ALTER TABLE employees ADD COLUMN tdsMode VARCHAR(191) NOT NULL DEFAULT "PERCENTAGE"' },
   { table: 'employees', column: 'tdsAmount', sql: 'ALTER TABLE employees ADD COLUMN tdsAmount DECIMAL(12,2) NULL' },
+  { table: 'employee_salary_structures', column: 'otOnlyAfterShiftEnd', sql: 'ALTER TABLE employee_salary_structures ADD COLUMN otOnlyAfterShiftEnd TINYINT(1) NOT NULL DEFAULT 0' },
   { table: 'users', column: 'permissions', sql: 'ALTER TABLE users ADD COLUMN permissions TEXT NULL' },
   { table: 'monthly_payroll', column: 'waiveLopDeduction', sql: 'ALTER TABLE monthly_payroll ADD COLUMN waiveLopDeduction TINYINT(1) NOT NULL DEFAULT 0' },
   { table: 'monthly_payroll', column: 'waiveLatePenaltyDeduction', sql: 'ALTER TABLE monthly_payroll ADD COLUMN waiveLatePenaltyDeduction TINYINT(1) NOT NULL DEFAULT 0' },

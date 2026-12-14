@@ -75,6 +75,7 @@ export const FIELD_NAME_MAP: Record<string, string> = {
   missingPunches: 'Missing Punch Count',
   overtimeHours: 'Overtime Hours',
   overtimeEligible: 'OT Eligible',
+  otOnlyAfterShiftEnd: 'OT After Shift End Only',
   overtimeRate: 'OT Hourly Rate',
 
   // Shift & Dates

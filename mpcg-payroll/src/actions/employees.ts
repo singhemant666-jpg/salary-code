@@ -11,6 +11,7 @@ import { z } from 'zod';
 import { isDefaultTdsDesignation } from '@/lib/salary-calculator';
 import type { ActionResult } from '@/types';
 import { hasPermission } from '@/lib/permissions';
+import { computeDailyOvertimeMinutes, hhmmToMinutes, minutesToHHMM } from '@/lib/attendance-processor';
 
 // ============================================================
 // Validation Schemas
@@ -54,6 +55,7 @@ const employeeSchema = z.object({
   otherAllowance: z.number().min(0).default(0),
   incentiveEligible: z.boolean().default(false),
   overtimeEligible: z.boolean().default(true),
+  otOnlyAfterShiftEnd: z.boolean().default(false),
   suddenLeavePenalty: z.boolean().default(true),
   holdSalaryOnJoining: z.boolean().default(false),
   strictLateRule: z.boolean().default(true),
@@ -78,6 +80,8 @@ export async function createEmployee(formData: FormData): Promise<ActionResult> 
     return { success: false, message: 'Permission denied: You do not have permission to create employees.' };
   }
 
+  await ensureDatabaseSchemaSynced();
+
   const canSalary = hasPermission(session.user, 'employees.salary');
   const canTax = hasPermission(session.user, 'employees.tax') || canSalary;
   const canPolicies = hasPermission(session.user, 'employees.policies') || hasPermission(session.user, 'settings.payroll');
@@ -101,6 +105,7 @@ export async function createEmployee(formData: FormData): Promise<ActionResult> 
     initialSalary: canSalary ? (raw.initialSalary && raw.initialSalary !== '' ? parseFloat(raw.initialSalary as string) : null) : null,
     incentiveEligible: canSalary ? (raw.incentiveEligible === 'true') : false,
     overtimeEligible: canSalary ? (raw.overtimeEligible === 'true') : true,
+    otOnlyAfterShiftEnd: canSalary ? (raw.otOnlyAfterShiftEnd === 'true' || raw.otOnlyAfterShiftEnd === 'on') : false,
     suddenLeavePenalty: canPolicies ? (raw.suddenLeavePenalty !== undefined ? (raw.suddenLeavePenalty === 'true' || raw.suddenLeavePenalty === 'on') : true) : true,
     holdSalaryOnJoining: canSalary ? (raw.holdSalaryOnJoining === 'true' || raw.holdSalaryOnJoining === 'on') : false,
     strictLateRule: canPolicies ? (raw.strictLateRule !== undefined ? (raw.strictLateRule === 'true' || raw.strictLateRule === 'on') : true) : true,
@@ -231,7 +236,7 @@ export async function createEmployee(formData: FormData): Promise<ActionResult> 
         );
       }
 
-      await tx.employeeSalaryStructure.create({
+      const createdSalary = await tx.employeeSalaryStructure.create({
         data: {
           employeeId: emp.id,
           basicSalary: data.basicSalary,
@@ -245,6 +250,16 @@ export async function createEmployee(formData: FormData): Promise<ActionResult> 
           isActive: true,
         },
       });
+
+      if (data.otOnlyAfterShiftEnd) {
+        try {
+          await tx.$executeRawUnsafe(
+            'UPDATE employee_salary_structures SET otOnlyAfterShiftEnd = ? WHERE id = ?',
+            1,
+            createdSalary.id
+          );
+        } catch {}
+      }
 
       return emp;
     });
@@ -271,6 +286,8 @@ export async function createEmployee(formData: FormData): Promise<ActionResult> 
         shiftStartTime: data.shiftStartTime,
         shiftEndTime: data.shiftEndTime,
         openingPaidLeavesUsed: data.openingPaidLeavesUsed,
+        overtimeEligible: data.overtimeEligible,
+        otOnlyAfterShiftEnd: data.otOnlyAfterShiftEnd,
         strictLateRule: data.strictLateRule,
         sandwichRule: data.sandwichRule,
         tdsEnabled: data.tdsEnabled,
@@ -415,6 +432,8 @@ export async function updateEmployee(id: string, formData: FormData): Promise<Ac
     return { success: false, message: 'Permission denied: You do not have permission to edit employees.' };
   }
 
+  await ensureDatabaseSchemaSynced();
+
   const canSalary = hasPermission(session.user, 'employees.salary');
   const canTax = hasPermission(session.user, 'employees.tax') || canSalary;
   const canPolicies = hasPermission(session.user, 'employees.policies') || hasPermission(session.user, 'settings.payroll');
@@ -430,6 +449,9 @@ export async function updateEmployee(id: string, formData: FormData): Promise<Ac
       }),
     ]);
     if (!existing) return { success: false, message: 'Employee not found' };
+    const oldOtOnlyAfterShiftEnd = existingSalary
+      ? Boolean((existingSalary as any).otOnlyAfterShiftEnd ?? await getSalaryStructureOtAfterShiftEnd(existingSalary.id))
+      : false;
 
     // Check biometric ID uniqueness (exclude current employee)
     if (raw.biometricId && raw.biometricId !== existing.biometricId) {
@@ -558,6 +580,11 @@ export async function updateEmployee(id: string, formData: FormData): Promise<Ac
 
     // Update salary structure if changed or if a new salary revision is entered
     const basicSalary = canSalary && raw.basicSalary !== undefined ? parseFloat(raw.basicSalary as string) : NaN;
+    let finalOtEligible = existingSalary ? existingSalary.overtimeEligible !== false : true;
+    let finalOtAfterShiftEnd = oldOtOnlyAfterShiftEnd;
+    let shouldRecalculatePayrollForOtChange = false;
+    let salaryAmountChangedFlag = false;
+
     if (canSalary) {
       if (!isNaN(basicSalary)) {
         const initialSalaryVal = raw.initialSalary && raw.initialSalary !== '' ? parseFloat(raw.initialSalary as string) : null;
@@ -566,15 +593,19 @@ export async function updateEmployee(id: string, formData: FormData): Promise<Ac
         const otherAllowanceVal = parseFloat(raw.otherAllowance as string) || 0;
         const incEligible = raw.incentiveEligible === 'true';
         const otEligible = raw.overtimeEligible === 'true';
+        const otAfterShiftEnd = raw.otOnlyAfterShiftEnd === 'true' || raw.otOnlyAfterShiftEnd === 'on';
+        finalOtEligible = otEligible;
+        finalOtAfterShiftEnd = otAfterShiftEnd;
 
         const effectiveDateStr = raw.salaryEffectiveDate as string;
         const effectiveDate = effectiveDateStr && effectiveDateStr.trim() !== ''
           ? new Date(`${effectiveDateStr.trim()}T00:00:00.000Z`)
           : (existingSalary?.effectiveDate ? new Date(existingSalary.effectiveDate) : (existing.joiningDate ? new Date(existing.joiningDate) : new Date()));
 
+        let targetSalaryId: string;
         if (!existingSalary) {
           // No previous salary structure exists, create initial
-          await prisma.employeeSalaryStructure.create({
+          const createdSalary = await prisma.employeeSalaryStructure.create({
             data: {
               employeeId: id,
               basicSalary,
@@ -588,8 +619,13 @@ export async function updateEmployee(id: string, formData: FormData): Promise<Ac
               isActive: true,
             },
           });
+          targetSalaryId = createdSalary.id;
         } else {
           const salaryAmountChanged = Number(existingSalary.basicSalary) !== basicSalary;
+          salaryAmountChangedFlag = salaryAmountChanged;
+          if ((existingSalary.overtimeEligible !== otEligible) || (oldOtOnlyAfterShiftEnd !== otAfterShiftEnd)) {
+            shouldRecalculatePayrollForOtChange = true;
+          }
 
           if (salaryAmountChanged) {
             // Actual salary hike/revision entered
@@ -598,7 +634,7 @@ export async function updateEmployee(id: string, formData: FormData): Promise<Ac
               data: { isActive: false },
             });
 
-            await prisma.employeeSalaryStructure.create({
+            const createdSalary = await prisma.employeeSalaryStructure.create({
               data: {
                 employeeId: id,
                 basicSalary,
@@ -612,23 +648,7 @@ export async function updateEmployee(id: string, formData: FormData): Promise<Ac
                 isActive: true,
               },
             });
-
-            // Automatically recalculate any unfinalized or open payroll for this employee
-            try {
-              const { calculateEmployeePayrollInternal } = await import('./payroll');
-              const pendingPayrolls = await prisma.monthlyPayroll.findMany({
-                where: {
-                  employeeId: id,
-                  status: { not: 'FINALIZED' },
-                },
-                select: { id: true },
-              });
-              for (const p of pendingPayrolls) {
-                await calculateEmployeePayrollInternal(p.id, { allowInactive: true });
-              }
-            } catch (pErr) {
-              console.warn('Auto-recalculation of payroll on salary update skipped/failed:', pErr);
-            }
+            targetSalaryId = createdSalary.id;
           } else {
             // Salary amount did not change. Update existing active structure in place (including effectiveDate)
             await prisma.employeeSalaryStructure.update({
@@ -644,6 +664,7 @@ export async function updateEmployee(id: string, formData: FormData): Promise<Ac
                 isActive: true,
               },
             });
+            targetSalaryId = existingSalary.id;
           }
 
           if (initialSalaryVal !== null && initialSalaryVal > 0) {
@@ -651,6 +672,25 @@ export async function updateEmployee(id: string, formData: FormData): Promise<Ac
               where: { employeeId: id, initialSalary: null },
               data: { initialSalary: initialSalaryVal },
             });
+          }
+        }
+
+        try {
+          await prisma.$executeRawUnsafe(
+            'UPDATE employee_salary_structures SET otOnlyAfterShiftEnd = ? WHERE id = ?',
+            otAfterShiftEnd ? 1 : 0,
+            targetSalaryId
+          );
+        } catch (otErr: any) {
+          if (otErr?.message?.includes('otOnlyAfterShiftEnd')) {
+            try {
+              await prisma.$executeRawUnsafe('ALTER TABLE employee_salary_structures ADD COLUMN otOnlyAfterShiftEnd TINYINT(1) NOT NULL DEFAULT 0');
+              await prisma.$executeRawUnsafe(
+                'UPDATE employee_salary_structures SET otOnlyAfterShiftEnd = ? WHERE id = ?',
+                otAfterShiftEnd ? 1 : 0,
+                targetSalaryId
+              );
+            } catch {}
           }
         }
       }
@@ -685,8 +725,11 @@ export async function updateEmployee(id: string, formData: FormData): Promise<Ac
 
     const dailyRecords = await prisma.attendanceDaily.findMany({
       where: { employeeId: id },
-      select: { id: true, date: true, firstIn: true, lastOut: true, remarks: true }
+      select: { id: true, date: true, firstIn: true, lastOut: true, workingHours: true, status: true, isManuallyEdited: true, remarks: true }
     });
+
+    const empStdMins = Math.round(Number(employee.standardWorkingHours || 9) * 60);
+    const isPostShiftOtOnly = finalOtEligible && finalOtAfterShiftEnd;
 
     const parseTimeMins = (tStr: string): number | null => {
       if (!tStr) return null;
@@ -733,14 +776,47 @@ export async function updateEmployee(id: string, formData: FormData): Promise<Ac
           : (rec.remarks.replace(/Late by \d+ minutes/, '').trim() || null);
       }
 
+      let recalculatedOvertimeHours: number | undefined;
+      if (rec.firstIn && rec.lastOut && !rec.isManuallyEdited) {
+        const physicalMins = hhmmToMinutes(Number(rec.workingHours || 0));
+        const isOffDay = Boolean(
+          rec.status === 'WEEKLY_OFF' ||
+          rec.status === 'HOLIDAY' ||
+          rec.remarks?.includes('Worked on holiday') ||
+          rec.remarks?.includes('Worked on weekly off')
+        );
+        const otMins = computeDailyOvertimeMinutes({
+          firstIn: rec.firstIn,
+          lastOut: rec.lastOut,
+          totalPhysicalMins: physicalMins,
+          shiftStartTime: currentShiftStart,
+          shiftEndTime: currentShiftEnd,
+          shiftMinsThreshold: empStdMins,
+          otOnlyAfterShiftEnd: isPostShiftOtOnly,
+          isOffDay,
+        });
+        recalculatedOvertimeHours = minutesToHHMM(otMins);
+      }
+
       await prisma.attendanceDaily.update({
         where: { id: rec.id },
         data: {
           lateMinutes,
           earlyDeparture,
+          ...(recalculatedOvertimeHours !== undefined ? { overtimeHours: recalculatedOvertimeHours } : {}),
           ...(newRemarks !== rec.remarks ? { remarks: newRemarks } : {})
         }
       });
+    }
+
+    // Automatically recalculate any unfinalized or open payroll if salary, shift, or OT mode changed
+    if (
+      salaryAmountChangedFlag ||
+      shouldRecalculatePayrollForOtChange ||
+      existing.shiftStartTime !== employee.shiftStartTime ||
+      existing.shiftEndTime !== employee.shiftEndTime
+    ) {
+      await recalculatePendingPayrollsForEmployee(id);
     }
 
     // Sync joining date attendance so all days before joiningDate become NOT_JOINED
@@ -773,8 +849,10 @@ export async function updateEmployee(id: string, formData: FormData): Promise<Ac
       tdsEnabled: (existing as any).tdsEnabled ?? false,
       tdsPercentage: Number((existing as any).tdsPercentage ?? 10),
       tdsMode: (existing as any).tdsMode ?? 'PERCENTAGE',
-      tdsAmount: (existing as any).tdsAmount ? Number((existing as any).tdsAmount) : null,
+      tdsAmount: (employee as any).tdsAmount ? Number((employee as any).tdsAmount) : null,
       basicSalary: existingSalary ? Number(existingSalary.basicSalary) : null,
+      overtimeEligible: existingSalary ? existingSalary.overtimeEligible !== false : true,
+      otOnlyAfterShiftEnd: oldOtOnlyAfterShiftEnd,
     };
 
     const newValuesToCompare: Record<string, any> = {
@@ -796,8 +874,10 @@ export async function updateEmployee(id: string, formData: FormData): Promise<Ac
       tdsEnabled: (employee as any).tdsEnabled ?? false,
       tdsPercentage: Number((employee as any).tdsPercentage ?? 10),
       tdsMode: (employee as any).tdsMode ?? 'PERCENTAGE',
-      tdsAmount: (employee as any).tdsAmount ? Number((employee as any).tdsAmount) : null,
+      tdsAmount: (existing as any).tdsAmount ? Number((employee as any).tdsAmount) : null,
       basicSalary: !isNaN(basicSalary) ? basicSalary : oldValuesToCompare.basicSalary,
+      overtimeEligible: finalOtEligible,
+      otOnlyAfterShiftEnd: finalOtAfterShiftEnd,
     };
 
     const { oldValue, newValue, changedKeys } = getChangedFields(oldValuesToCompare, newValuesToCompare);
@@ -889,6 +969,65 @@ export async function toggleEmployeeOvertime(id: string): Promise<ActionResult> 
     data: { overtimeEligible: newOvertimeEligible },
   });
 
+  // Sync daily attendance OT if post-shift mode is configured on this salary structure
+  const otAfterShift = Boolean(
+    (activeSalary as any).otOnlyAfterShiftEnd ?? await getSalaryStructureOtAfterShiftEnd(activeSalary.id)
+  );
+  if (otAfterShift) {
+    const isPostShiftOtOnly = newOvertimeEligible && otAfterShift;
+    const empStdMins = Math.round(Number(employee.standardWorkingHours || 9) * 60);
+    const effShiftStart = employee.shiftStartTime || '09:00';
+    const effShiftEnd = employee.shiftEndTime || '18:00';
+    let empOverrides: any[] = [];
+    try {
+      empOverrides = await prisma.shiftOverride.findMany({
+        where: { employeeId: id, status: { in: ['APPROVED', 'approved'] } },
+      });
+    } catch {}
+    const ovMap = new Map<string, { shiftStartTime: string; shiftEndTime: string }>();
+    for (const ov of empOverrides) {
+      const from = new Date(ov.fromDate);
+      const to = new Date(ov.toDate);
+      for (let d = new Date(from); d <= to; d.setUTCDate(d.getUTCDate() + 1)) {
+        ovMap.set(d.toISOString().split('T')[0], {
+          shiftStartTime: ov.shiftStartTime,
+          shiftEndTime: ov.shiftEndTime,
+        });
+      }
+    }
+    const recs = await prisma.attendanceDaily.findMany({
+      where: { employeeId: id, isManuallyEdited: false },
+      select: { id: true, date: true, firstIn: true, lastOut: true, workingHours: true, status: true, remarks: true },
+    });
+    for (const rec of recs) {
+      if (!rec.firstIn || !rec.lastOut) continue;
+      const dStr = rec.date.toISOString().split('T')[0];
+      const ov = ovMap.get(dStr);
+      const isOffDay = Boolean(
+        rec.status === 'WEEKLY_OFF' ||
+        rec.status === 'HOLIDAY' ||
+        rec.remarks?.includes('Worked on holiday') ||
+        rec.remarks?.includes('Worked on weekly off')
+      );
+      const otMins = computeDailyOvertimeMinutes({
+        firstIn: rec.firstIn,
+        lastOut: rec.lastOut,
+        totalPhysicalMins: hhmmToMinutes(Number(rec.workingHours || 0)),
+        shiftStartTime: ov ? ov.shiftStartTime : effShiftStart,
+        shiftEndTime: ov ? ov.shiftEndTime : effShiftEnd,
+        shiftMinsThreshold: empStdMins,
+        otOnlyAfterShiftEnd: isPostShiftOtOnly,
+        isOffDay,
+      });
+      await prisma.attendanceDaily.update({
+        where: { id: rec.id },
+        data: { overtimeHours: minutesToHHMM(otMins) },
+      });
+    }
+  }
+
+  await recalculatePendingPayrollsForEmployee(id);
+
   await createAuditLog({
     userId: session.user.id,
     userName: formatUserIdentity(session.user),
@@ -902,6 +1041,8 @@ export async function toggleEmployeeOvertime(id: string): Promise<ActionResult> 
 
   revalidatePath('/dashboard/employees');
   revalidatePath(`/dashboard/employees/${id}`);
+  revalidatePath('/dashboard/attendance');
+  revalidatePath('/dashboard/payroll');
   return { 
     success: true, 
     message: `Overtime ${newOvertimeEligible ? 'enabled' : 'disabled'} for ${employee.name}` 
@@ -1213,4 +1354,66 @@ export async function getEmployeeClinicalSkills(employeeId: string): Promise<str
   } catch {
     return null;
   }
+}
+
+async function recalculatePendingPayrollsForEmployee(employeeId: string): Promise<void> {
+  try {
+    const { calculateEmployeePayrollInternal } = await import('./payroll');
+    const pendingPayrolls = await prisma.monthlyPayroll.findMany({
+      where: {
+        employeeId,
+        status: { not: 'FINALIZED' },
+      },
+      select: { id: true },
+    });
+    for (const p of pendingPayrolls) {
+      await calculateEmployeePayrollInternal(p.id, { allowInactive: true });
+    }
+  } catch (pErr) {
+    console.warn('Auto-recalculation of payroll on salary/OT update skipped/failed:', pErr);
+  }
+}
+
+export async function getSalaryStructureOtAfterShiftEnd(salaryId: string): Promise<boolean> {
+  try {
+    const rows = await prisma.$queryRaw<Array<{ otOnlyAfterShiftEnd: number | boolean }>>`
+      SELECT otOnlyAfterShiftEnd FROM employee_salary_structures WHERE id = ${salaryId} LIMIT 1
+    `;
+    if (!rows || rows.length === 0) return false;
+    return Boolean(rows[0].otOnlyAfterShiftEnd);
+  } catch {
+    return false;
+  }
+}
+
+export async function getActiveSalaryOtFlagsMap(): Promise<Map<string, { overtimeEligible: boolean; otOnlyAfterShiftEnd: boolean }>> {
+  const map = new Map<string, { overtimeEligible: boolean; otOnlyAfterShiftEnd: boolean }>();
+  try {
+    const rows = await prisma.$queryRaw<Array<{ employeeId: string; overtimeEligible: number | boolean; otOnlyAfterShiftEnd: number | boolean }>>`
+      SELECT employeeId, overtimeEligible, otOnlyAfterShiftEnd
+      FROM employee_salary_structures
+      WHERE isActive = 1
+    `;
+    for (const r of rows) {
+      map.set(r.employeeId, {
+        overtimeEligible: r.overtimeEligible !== false && r.overtimeEligible !== 0,
+        otOnlyAfterShiftEnd: Boolean(r.otOnlyAfterShiftEnd),
+      });
+    }
+  } catch {
+    // Fallback if otOnlyAfterShiftEnd column does not exist yet
+    try {
+      const rows = await prisma.employeeSalaryStructure.findMany({
+        where: { isActive: true },
+        select: { employeeId: true, overtimeEligible: true },
+      });
+      for (const r of rows) {
+        map.set(r.employeeId, {
+          overtimeEligible: r.overtimeEligible !== false,
+          otOnlyAfterShiftEnd: false,
+        });
+      }
+    } catch {}
+  }
+  return map;
 }
