@@ -8,6 +8,7 @@ import { revalidatePath } from 'next/cache';
 import * as XLSX from 'xlsx';
 import {
   validateImportData,
+  validateMultiSheetImportData,
   processDailyPunches,
   type RawPunch,
   type AttendanceSettings,
@@ -33,18 +34,17 @@ export async function importAttendance(formData: FormData): Promise<ActionResult
   try {
     const buffer = Buffer.from(await file.arrayBuffer());
     const workbook = XLSX.read(buffer, { type: 'buffer' });
-    const worksheet = workbook.Sheets[workbook.SheetNames[0]];
-    const rows = XLSX.utils.sheet_to_json(worksheet) as Record<string, unknown>[];
 
-    if (rows.length === 0) {
-      return { success: false, message: 'File is empty or has no data rows' };
-    }
+    // Read ALL sheets in workbook (e.g. Sheet1, Sheet2, Sheet3...) so no employees are missed
+    const sheetsData = workbook.SheetNames.map((sheetName) => {
+      const ws = workbook.Sheets[sheetName];
+      return {
+        arrayRows: XLSX.utils.sheet_to_json(ws, { header: 1 }) as Record<string, unknown>[],
+        objectRows: XLSX.utils.sheet_to_json(ws) as Record<string, unknown>[],
+      };
+    }).filter((s) => s.arrayRows.length > 0 || s.objectRows.length > 0);
 
-    // Parse both row array (for Matrix reports) and objects (for Flat sheets)
-    const arrayRows = XLSX.utils.sheet_to_json(worksheet, { header: 1 }) as Record<string, unknown>[];
-    const objectRows = XLSX.utils.sheet_to_json(worksheet) as Record<string, unknown>[];
-
-    if (arrayRows.length === 0 && objectRows.length === 0) {
+    if (sheetsData.length === 0) {
       return { success: false, message: 'File is empty or has no data rows' };
     }
 
@@ -137,8 +137,8 @@ export async function importAttendance(formData: FormData): Promise<ActionResult
       }
     }
 
-    // Validate import data (try arrayRows for Matrix reports, fallback to objectRows)
-    const result = validateImportData(arrayRows, validIds, existingPunches);
+    // Validate import data across ALL sheets in the workbook
+    const result = validateMultiSheetImportData(sheetsData, validIds, existingPunches);
 
     const monthNames = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 

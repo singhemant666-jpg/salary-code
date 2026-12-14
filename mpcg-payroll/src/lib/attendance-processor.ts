@@ -972,3 +972,52 @@ function parseRS70MatrixData(
     presetDailyMap,
   };
 }
+
+/**
+ * Validate and merge attendance data across ALL sheets of an Excel/CSV workbook
+ * (supports multi-sheet Realsoft Cloud/Desktop exports like Sheet1, Sheet2, Sheet3...)
+ */
+export function validateMultiSheetImportData(
+  sheets: Array<{
+    arrayRows: Record<string, unknown>[];
+    objectRows?: Record<string, unknown>[];
+  }>,
+  validEmployeeIds: Set<string>,
+  existingPunches: Set<string>
+): ImportResult {
+  const mergedSuccess: RawPunch[] = [];
+  const mergedErrors: ImportValidationError[] = [];
+  let mergedDuplicates = 0;
+  let mergedTotalRows = 0;
+  const mergedPresetMap = new Map<string, { workingHours: number; overtimeHours: number }>();
+
+  for (const sheet of sheets) {
+    const arr = sheet.arrayRows || [];
+    const obj = sheet.objectRows || [];
+    if (arr.length === 0 && obj.length === 0) continue;
+
+    const isMatrix = isRealtimeRS70Matrix(arr);
+    const res = isMatrix
+      ? parseRS70MatrixData(arr, validEmployeeIds, existingPunches)
+      : validateImportData(obj.length > 0 ? obj : arr, validEmployeeIds, existingPunches);
+
+    if (res.success.length > 0) mergedSuccess.push(...res.success);
+    if (res.errors.length > 0) mergedErrors.push(...res.errors);
+    mergedDuplicates += res.duplicates;
+    mergedTotalRows += res.totalRows;
+
+    if (res.presetDailyMap) {
+      for (const [k, v] of res.presetDailyMap.entries()) {
+        mergedPresetMap.set(k, v);
+      }
+    }
+  }
+
+  return {
+    success: mergedSuccess,
+    errors: mergedErrors,
+    duplicates: mergedDuplicates,
+    totalRows: mergedTotalRows,
+    presetDailyMap: mergedPresetMap.size > 0 ? mergedPresetMap : undefined,
+  };
+}

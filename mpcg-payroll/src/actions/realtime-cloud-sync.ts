@@ -4,7 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { auth } from '@/lib/auth';
 import { getPayrollSettings } from '@/actions/payroll';
 import { processAttendanceInternal } from '@/actions/attendance';
-import { validateImportData } from '@/lib/attendance-processor';
+import { validateMultiSheetImportData } from '@/lib/attendance-processor';
 import type { ActionResult } from '@/types';
 import { revalidatePath } from 'next/cache';
 import * as XLSX from 'xlsx';
@@ -257,10 +257,11 @@ async function fetchRealsoftCloudAttendance(
             const buf = Buffer.from(await fileRes.arrayBuffer());
             if (buf.length > 5000) {
               const wb = XLSX.read(buf, { type: 'buffer' });
-              const ws = wb.Sheets[wb.SheetNames[0]];
-              const arrayRows = XLSX.utils.sheet_to_json(ws, { header: 1 }) as Record<string, unknown>[];
+              const sheetsData = wb.SheetNames.map((sName) => ({
+                arrayRows: XLSX.utils.sheet_to_json(wb.Sheets[sName], { header: 1 }) as Record<string, unknown>[],
+              })).filter((s) => s.arrayRows.length > 0);
 
-              const parsed = validateImportData(arrayRows, validIds, new Set());
+              const parsed = validateMultiSheetImportData(sheetsData, validIds, new Set());
               if (parsed.success.length > 0) {
                 monthPunches = parsed.success;
                 presetDailyMap = parsed.presetDailyMap;
@@ -324,10 +325,11 @@ async function fetchRealsoftCloudAttendance(
               const buf = Buffer.from(await fileRes.arrayBuffer());
               if (buf.length > 5000) {
                 const wb = XLSX.read(buf, { type: 'buffer' });
-                const ws = wb.Sheets[wb.SheetNames[0]];
-                const arrayRows = XLSX.utils.sheet_to_json(ws, { header: 1 }) as Record<string, unknown>[];
+                const sheetsData = wb.SheetNames.map((sName) => ({
+                  arrayRows: XLSX.utils.sheet_to_json(wb.Sheets[sName], { header: 1 }) as Record<string, unknown>[],
+                })).filter((s) => s.arrayRows.length > 0);
 
-                const parsed = validateImportData(arrayRows, validIds, new Set());
+                const parsed = validateMultiSheetImportData(sheetsData, validIds, new Set());
                 monthPunches = parsed.success;
                 presetDailyMap = parsed.presetDailyMap;
               }
