@@ -307,6 +307,7 @@ export async function importAttendance(formData: FormData): Promise<ActionResult
     });
 
     revalidatePath('/dashboard/attendance');
+    revalidatePath('/portal');
     return {
       success: true,
       message: `Imported ${result.success.length} records${processedMessage}`,
@@ -686,6 +687,7 @@ export async function processAttendanceInternal(month: number, year: number): Pr
     try {
       revalidatePath('/dashboard/attendance');
       revalidatePath('/dashboard/payroll');
+      revalidatePath('/portal');
     } catch {}
     return { success: true, message: `Processed ${processed} attendance records` };
   } catch (error) {
@@ -879,6 +881,7 @@ export async function updateAttendanceStatus(
     try {
       revalidatePath('/dashboard/attendance');
       revalidatePath('/dashboard/payroll');
+      revalidatePath('/portal');
       revalidatePath('/dashboard/employees');
       revalidatePath(`/dashboard/employees/${existing.employeeId}`);
       revalidatePath('/dashboard');

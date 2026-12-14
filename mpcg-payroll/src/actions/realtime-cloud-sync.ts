@@ -787,6 +787,7 @@ export async function syncRealtimeCloudPunches(
       revalidatePath('/dashboard/employees');
       revalidatePath('/dashboard/attendance');
       revalidatePath('/dashboard/payroll');
+      revalidatePath('/portal');
     } catch {}
 
     const monthNames = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
