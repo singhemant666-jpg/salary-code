@@ -677,7 +677,30 @@ export async function syncRealtimeCloudPunches(
           return match;
         };
 
-        // 1. Process all monthly report punches
+        // Preload existing raw punches for the target month + today in 1 query (prevents ~1,000 serial DB queries)
+        const monthStartUtc = new Date(Date.UTC(targetYear, targetMonth - 1, 1, 0, 0, 0));
+        const monthEndUtc = new Date(Date.UTC(targetYear, targetMonth, 0, 23, 59, 59));
+        const todayUtc = new Date(new Date().toISOString().split('T')[0] + 'T00:00:00.000Z');
+        const rangeStart = monthStartUtc < todayUtc ? monthStartUtc : todayUtc;
+        const rangeEnd = monthEndUtc > todayUtc ? monthEndUtc : new Date(todayUtc.getTime() + 86399999);
+
+        const existingRawRows = await prisma.attendanceRaw.findMany({
+          where: { date: { gte: rangeStart, lte: rangeEnd } },
+          select: { employeeId: true, date: true, time: true },
+        });
+        const existingRawSet = new Set(
+          existingRawRows.map((r) => `${r.employeeId}_${r.date.toISOString().split('T')[0]}_${r.time}`)
+        );
+
+        const toInsertRaw: Array<{
+          employeeId: string;
+          date: Date;
+          time: string;
+          punchType: any;
+          source: string;
+        }> = [];
+
+        // 1. Collect monthly report punches
         for (const p of cloudData.monthPunches) {
           const rawId = String(p.employeeId || p.biometricId || '').trim();
           const emp = await getOrAutoRegister(rawId, p.employeeName);
@@ -687,60 +710,21 @@ export async function syncRealtimeCloudPunches(
           if (isNaN(dateUtc.getTime())) continue;
 
           const timeStr = p.time.length === 5 ? `${p.time}:00` : p.time;
+          const key = `${emp.id}_${p.date}_${timeStr}`;
 
-          const existing = await prisma.attendanceRaw.findFirst({
-            where: {
+          if (!existingRawSet.has(key)) {
+            existingRawSet.add(key);
+            toInsertRaw.push({
               employeeId: emp.id,
               date: dateUtc,
               time: timeStr,
-            },
-          });
-
-          if (!existing) {
-            await prisma.attendanceRaw.create({
-              data: {
-                employeeId: emp.id,
-                date: dateUtc,
-                time: timeStr,
-                punchType: (p.punchType as any) || 'IN',
-                source: 'REALTIME_CLOUD',
-              },
-            });
-            syncedCount++;
-          }
-        }
-
-        // 2. Process preset daily map (exact working hours & overtime from performance report)
-        if (cloudData.presetDailyMap && cloudData.presetDailyMap.size > 0) {
-          for (const [key, preset] of Array.from(cloudData.presetDailyMap.entries())) {
-            const [empCode, dateStr] = key.split('_');
-            const emp = await getOrAutoRegister(empCode);
-            if (!emp) continue;
-
-            const dateUtc = new Date(`${dateStr}T00:00:00.000Z`);
-            await prisma.attendanceDaily.upsert({
-              where: {
-                employeeId_date: {
-                  employeeId: emp.id,
-                  date: dateUtc,
-                },
-              },
-              update: {
-                workingHours: preset.workingHours,
-                overtimeHours: preset.overtimeHours,
-              },
-              create: {
-                employeeId: emp.id,
-                date: dateUtc,
-                workingHours: preset.workingHours,
-                overtimeHours: preset.overtimeHours,
-                status: 'PRESENT',
-              },
+              punchType: (p.punchType as any) || 'IN',
+              source: 'REALTIME_CLOUD',
             });
           }
         }
 
-        // 3. Process today's live punches from DailyAccessActivity
+        // 2. Collect today's live punches from DailyAccessActivity
         for (const p of cloudData.todayPunches) {
           const rawId = String(p.biometricId || '').trim();
           const emp = await getOrAutoRegister(rawId);
@@ -750,26 +734,59 @@ export async function syncRealtimeCloudPunches(
           if (isNaN(dateUtc.getTime())) continue;
 
           const timeStr = p.time.length === 5 ? `${p.time}:00` : p.time;
+          const key = `${emp.id}_${p.date}_${timeStr}`;
 
-          const existing = await prisma.attendanceRaw.findFirst({
-            where: {
+          if (!existingRawSet.has(key)) {
+            existingRawSet.add(key);
+            toInsertRaw.push({
               employeeId: emp.id,
               date: dateUtc,
               time: timeStr,
-            },
-          });
-
-          if (!existing) {
-            await prisma.attendanceRaw.create({
-              data: {
-                employeeId: emp.id,
-                date: dateUtc,
-                time: timeStr,
-                punchType: (p.punchType as any) || 'IN',
-                source: 'REALTIME_CLOUD',
-              },
+              punchType: (p.punchType as any) || 'IN',
+              source: 'REALTIME_CLOUD',
             });
-            syncedCount++;
+          }
+        }
+
+        if (toInsertRaw.length > 0) {
+          await prisma.attendanceRaw.createMany({ data: toInsertRaw });
+          syncedCount = toInsertRaw.length;
+        }
+
+        // 3. Process preset daily map in parallel batches of 25
+        if (cloudData.presetDailyMap && cloudData.presetDailyMap.size > 0) {
+          const presetEntries = Array.from(cloudData.presetDailyMap.entries());
+          const BATCH_SIZE = 25;
+          for (let i = 0; i < presetEntries.length; i += BATCH_SIZE) {
+            const chunk = presetEntries.slice(i, i + BATCH_SIZE);
+            await Promise.all(
+              chunk.map(async ([key, preset]) => {
+                const [empCode, dateStr] = key.split('_');
+                const emp = await getOrAutoRegister(empCode);
+                if (!emp) return;
+
+                const dateUtc = new Date(`${dateStr}T00:00:00.000Z`);
+                await prisma.attendanceDaily.upsert({
+                  where: {
+                    employeeId_date: {
+                      employeeId: emp.id,
+                      date: dateUtc,
+                    },
+                  },
+                  update: {
+                    workingHours: preset.workingHours,
+                    overtimeHours: preset.overtimeHours,
+                  },
+                  create: {
+                    employeeId: emp.id,
+                    date: dateUtc,
+                    workingHours: preset.workingHours,
+                    overtimeHours: preset.overtimeHours,
+                    status: 'PRESENT',
+                  },
+                });
+              })
+            );
           }
         }
       } catch (cloudErr: any) {
