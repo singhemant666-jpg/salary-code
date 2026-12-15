@@ -77,6 +77,7 @@ export interface PayrollSettings {
   half_day_threshold: number;
   late_threshold_minutes: number;
   late_allowed_grace_count: number;
+  late_rule_mode?: 'WITH_THRESHOLD' | 'COUNT_ONLY';
   sudden_leave_allowed_count: number;
   overtime_after_hours: number;
   shift_start_time: string;
@@ -94,6 +95,7 @@ export const DEFAULT_SETTINGS: PayrollSettings = {
   half_day_threshold: 4,
   late_threshold_minutes: 10,
   late_allowed_grace_count: 5,
+  late_rule_mode: 'WITH_THRESHOLD',
   sudden_leave_allowed_count: 3,
   overtime_after_hours: 8,
   shift_start_time: '09:00',

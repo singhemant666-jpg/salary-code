@@ -340,6 +340,9 @@ export default async function PayrollDetailPage({
         payroll={payroll}
         employee={emp}
         suddenLeaveAllowedCount={Number(settings.sudden_leave_allowed_count ?? 3)}
+        lateRuleMode={settings.late_rule_mode || 'WITH_THRESHOLD'}
+        lateGraceLimit={Number(settings.late_allowed_grace_count ?? 5)}
+        lateThresholdMinutes={Number((emp as any).lateThresholdMinutes ?? settings.late_threshold_minutes ?? 10)}
       />
     </div>
   );

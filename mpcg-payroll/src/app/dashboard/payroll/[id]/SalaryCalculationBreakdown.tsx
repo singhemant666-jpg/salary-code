@@ -15,6 +15,9 @@ interface SalaryCalculationBreakdownProps {
   payroll: any;
   employee: any;
   suddenLeaveAllowedCount?: number;
+  lateRuleMode?: 'WITH_THRESHOLD' | 'COUNT_ONLY';
+  lateGraceLimit?: number;
+  lateThresholdMinutes?: number;
 }
 
 /** Convert HH.MM format (e.g. 199.58 = 199h 58m) to displayable "HHh MMm" string */
@@ -33,7 +36,14 @@ function hhmmToDecimal(hhmm: number): number {
   return h + m / 60;
 }
 
-export default function SalaryCalculationBreakdown({ payroll, employee, suddenLeaveAllowedCount = 3 }: SalaryCalculationBreakdownProps) {
+export default function SalaryCalculationBreakdown({
+  payroll,
+  employee,
+  suddenLeaveAllowedCount = 3,
+  lateRuleMode = 'WITH_THRESHOLD',
+  lateGraceLimit = 5,
+  lateThresholdMinutes = 10,
+}: SalaryCalculationBreakdownProps) {
   const suddenGrace = Number(suddenLeaveAllowedCount ?? 3);
   const basicSalary = Number(payroll.basicSalary || 0);
   const grossSalary = Number(payroll.grossSalary || 0);
@@ -245,7 +255,15 @@ export default function SalaryCalculationBreakdown({ payroll, employee, suddenLe
                   <Clock size={14} /> Late Mark Policy
                 </div>
                 <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '0.3rem', lineHeight: '1.4' }}>
-                  • <b>Late Mark Policy (5 Grace Days)</b>: First 5 late arrivals past 10 minutes are allowed as grace (no deduction). After 5 grace days are exhausted, all late arrivals count as a 0.5-day (half-day) salary deduction even if 1 minute late.<br />
+                  {lateRuleMode === 'COUNT_ONLY' ? (
+                    <>
+                      • <b>Late Mark Policy (Count Only — No Minutes Threshold)</b>: First {lateGraceLimit} late arrivals of any duration are allowed with no minute limit (no deduction). Once late count exceeds {lateGraceLimit}, every subsequent late arrival incurs a 0.5-day (half-day) salary deduction.<br />
+                    </>
+                  ) : (
+                    <>
+                      • <b>Late Mark Policy ({lateGraceLimit} Grace Days @ {lateThresholdMinutes}m Threshold)</b>: First {lateGraceLimit} late arrivals within {lateThresholdMinutes} minutes are allowed as grace (no deduction). Arrivals exceeding {lateThresholdMinutes} minutes or after grace is exhausted count as a 0.5-day (half-day) salary deduction.<br />
+                    </>
+                  )}
                   • Status:{' '}
                   {Boolean((payroll as any).waiveLatePenaltyDeduction) ? (
                     <span style={{ color: '#4ade80', fontWeight: 600 }}>

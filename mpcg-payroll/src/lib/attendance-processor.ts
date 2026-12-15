@@ -169,6 +169,78 @@ export function computeOtEligibleDayMinutes(params: {
   return stdMins + extraOtMins;
 }
 
+export type LateRuleMode = 'WITH_THRESHOLD' | 'COUNT_ONLY';
+
+export interface LateEvalResult {
+  isPenalized: boolean;
+  isGrace: boolean;
+  nextGraceUsed: number;
+  graceNumber?: number;
+  reason: 'grace' | 'exceededWindow' | 'graceExhausted';
+}
+
+/**
+ * Evaluates a single late arrival (lateMins > 0) under the configured payroll late policy:
+ * - WITH_THRESHOLD (default): Only arrivals <= thresholdMins can consume one of graceLimit free passes.
+ *   Arrivals > thresholdMins are immediately penalized (0.5d LOP); once grace passes run out, all late arrivals are penalized.
+ * - COUNT_ONLY: No minute threshold at all. First graceLimit late arrivals of any duration are allowed;
+ *   every late arrival after graceLimit is penalized (0.5d LOP).
+ */
+export function evaluateLateArrival(params: {
+  lateMins: number;
+  graceUsed: number;
+  graceLimit: number;
+  thresholdMins: number;
+  mode: LateRuleMode;
+}): LateEvalResult {
+  const { lateMins, graceUsed, graceLimit, thresholdMins, mode } = params;
+
+  if (mode === 'COUNT_ONLY') {
+    if (graceUsed < graceLimit) {
+      const nextGraceUsed = graceUsed + 1;
+      return {
+        isPenalized: false,
+        isGrace: true,
+        nextGraceUsed,
+        graceNumber: nextGraceUsed,
+        reason: 'grace',
+      };
+    }
+    return {
+      isPenalized: true,
+      isGrace: false,
+      nextGraceUsed: graceUsed,
+      reason: 'graceExhausted',
+    };
+  }
+
+  if (lateMins <= thresholdMins) {
+    if (graceUsed < graceLimit) {
+      const nextGraceUsed = graceUsed + 1;
+      return {
+        isPenalized: false,
+        isGrace: true,
+        nextGraceUsed,
+        graceNumber: nextGraceUsed,
+        reason: 'grace',
+      };
+    }
+    return {
+      isPenalized: true,
+      isGrace: false,
+      nextGraceUsed: graceUsed,
+      reason: 'graceExhausted',
+    };
+  }
+
+  return {
+    isPenalized: true,
+    isGrace: false,
+    nextGraceUsed: graceUsed,
+    reason: 'exceededWindow',
+  };
+}
+
 export interface DailyAttendanceResult {
   employeeId: string;
   date: string;

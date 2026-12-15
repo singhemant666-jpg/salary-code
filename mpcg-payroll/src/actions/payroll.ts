@@ -7,7 +7,7 @@ import { createAuditLog, getChangedFields, formatUserIdentity } from '@/lib/audi
 import { revalidatePath } from 'next/cache';
 import { calculatePayroll, isDefaultTdsDesignation, isDoctorProfession } from '@/lib/salary-calculator';
 import { getDaysInMonth, timeHHMMToMinutes, minutesToDecimalHours, getMonthName, excelRound } from '@/lib/currency-utils';
-import { minutesToHHMM, parseTimeToMinutes, computeOtEligibleDayMinutes } from '@/lib/attendance-processor';
+import { minutesToHHMM, parseTimeToMinutes, computeOtEligibleDayMinutes, evaluateLateArrival, type LateRuleMode } from '@/lib/attendance-processor';
 import { getSalarySlipLayoutConfig } from '@/actions/salary-slip-config';
 import { getCustomDeductionAmount, isProfessionalTax } from '@/lib/pt-calculator';
 import { isEmployeeSandwichRuleEnabled, isEmployeeMissingPunchPenaltyEnabled, getEmployeeOpeningPaidLeavesUsed, getSalaryStructureOtAfterShiftEnd } from '@/actions/employees';
@@ -26,6 +26,7 @@ export async function getPayrollSettings(): Promise<PayrollSettings> {
     half_day_threshold: 5,
     late_threshold_minutes: 10,
     late_allowed_grace_count: 5,
+    late_rule_mode: 'WITH_THRESHOLD' as 'WITH_THRESHOLD' | 'COUNT_ONLY',
     sudden_leave_allowed_count: 3,
     overtime_after_hours: 8,
     shift_start_time: '09:00',
@@ -55,6 +56,7 @@ export async function getPayrollSettings(): Promise<PayrollSettings> {
     }
   }
 
+  defaults.late_rule_mode = defaults.late_rule_mode === 'COUNT_ONLY' ? 'COUNT_ONLY' : 'WITH_THRESHOLD';
   return defaults;
 }
 
@@ -89,6 +91,10 @@ export async function savePayrollSettings(formData: FormData): Promise<ActionRes
     });
 
     revalidatePath('/dashboard/settings');
+    revalidatePath('/dashboard/attendance');
+    revalidatePath('/dashboard/payroll', 'layout');
+    revalidatePath('/dashboard/reports');
+    revalidatePath('/dashboard/employees');
     return { success: true, message: 'Settings saved successfully' };
   } catch (error) {
     console.error('Save settings error:', error);
@@ -549,7 +555,7 @@ export async function calculateEmployeePayrollInternal(
     const isStrictLateEnabled = Boolean((payroll.employee as any).strictLateRule === true);
     const lateGraceLimit = Number(settings.late_allowed_grace_count ?? 5);
     const empLateThreshold = Number((payroll.employee as any).lateThresholdMinutes ?? settings.late_threshold_minutes ?? 10);
-    const postGraceThreshold = 0;
+    const lateRuleMode: LateRuleMode = settings.late_rule_mode === 'COUNT_ONLY' ? 'COUNT_ONLY' : 'WITH_THRESHOLD';
 
     let totalLateOccurrences = 0;
     let graceLateCount = 0;
@@ -700,24 +706,18 @@ export async function calculateEmployeePayrollInternal(
           break;
       }
 
-      // Check late arrival under policy:
-      // 1. Only arrivals UNDER or EQUAL to 10 min (<= empLateThreshold) are eligible for grace allowance.
-      // 2. An employee gets at most 5 grace arrivals per month (lateGraceLimit = 5).
-      // 3. Any arrival > 10 min (e.g. 369m) is NOT under 10 min, so it is immediately considered LATE (0.5 day deduction).
-      // 4. Once 5 grace arrivals under 10 min are exhausted, all subsequent late arrivals (even 1 min) are deducted as LATE marks (0.5 day deduction).
+      // Evaluate late arrival using the active payroll late policy (WITH_THRESHOLD vs COUNT_ONLY)
       if (['PRESENT', 'WORK_FROM_HOME', 'ON_DUTY', 'HALF_DAY', 'MISSING_PUNCH'].includes(effectiveStatus)) {
         if (isStrictLateEnabled && lateMins > 0) {
-          if (lateMins <= empLateThreshold) {
-            if (graceLateCount < lateGraceLimit) {
-              graceLateCount++;
-              // Covered under 10m grace allowance (Grace #1 to #5 - No deduction)
-            } else {
-              // 5 grace days exhausted: even 1 min late is deducted as late mark
-              penalizedLateDays += 0.5;
-              mildLateCount++;
-            }
-          } else {
-            // Exceeded 10 min threshold (e.g. 369m): always penalized late mark
+          const lateEval = evaluateLateArrival({
+            lateMins,
+            graceUsed: graceLateCount,
+            graceLimit: lateGraceLimit,
+            thresholdMins: empLateThreshold,
+            mode: lateRuleMode,
+          });
+          graceLateCount = lateEval.nextGraceUsed;
+          if (lateEval.isPenalized) {
             penalizedLateDays += 0.5;
             mildLateCount++;
           }
@@ -1997,7 +1997,7 @@ export async function getPayrollData(month: number, year: number) {
     const settings = await getPayrollSettings();
     const defaultLateThreshold = Number(settings.late_threshold_minutes ?? 10);
     const lateGraceLimit = Number(settings.late_allowed_grace_count ?? 5);
-    const postGraceThreshold = 0;
+    const lateRuleMode: LateRuleMode = settings.late_rule_mode === 'COUNT_ONLY' ? 'COUNT_ONLY' : 'WITH_THRESHOLD';
     const startDate = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0));
     const endDate = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
 
@@ -2044,16 +2044,15 @@ export async function getPayrollData(month: number, year: number) {
         const lateMins = Number(rec.lateMinutes || 0);
         if (lateMins <= 0) continue;
 
-        if (lateMins <= threshold) {
-          if (graceLateCount < lateGraceLimit) {
-            graceLateCount++;
-            // Covered under 10m grace allowance (Grace #1 to #5 - No deduction)
-          } else {
-            count++;
-            totalMinutes += lateMins;
-          }
-        } else {
-          // Exceeded 10 min threshold (e.g. 369m) -> penalized late arrival
+        const lateEval = evaluateLateArrival({
+          lateMins,
+          graceUsed: graceLateCount,
+          graceLimit: lateGraceLimit,
+          thresholdMins: threshold,
+          mode: lateRuleMode,
+        });
+        graceLateCount = lateEval.nextGraceUsed;
+        if (lateEval.isPenalized) {
           count++;
           totalMinutes += lateMins;
         }

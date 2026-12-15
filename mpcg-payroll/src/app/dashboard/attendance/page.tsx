@@ -1,7 +1,7 @@
 import { getDailyAttendance } from '@/actions/attendance';
 import { getSandwichRuleEmployeeIds, getActiveSalaryOtFlagsMap } from '@/actions/employees';
 import { getPayrollSettings } from '@/actions/payroll';
-import { parseTimeToMinutes, computeDailyOvertimeMinutes, computeOtEligibleDayMinutes } from '@/lib/attendance-processor';
+import { parseTimeToMinutes, computeDailyOvertimeMinutes, computeOtEligibleDayMinutes, evaluateLateArrival, type LateRuleMode } from '@/lib/attendance-processor';
 import { prisma } from '@/lib/prisma';
 import Link from 'next/link';
 import AttendanceFilters from './AttendanceFilters';
@@ -258,7 +258,7 @@ export default async function AttendancePage({
   const payrollSettings = await getPayrollSettings();
   const defaultLateThreshold = Number(payrollSettings.late_threshold_minutes ?? 10);
   const lateGraceLimit = Number(payrollSettings.late_allowed_grace_count ?? 5);
-  const postGraceThreshold = 0;
+  const lateRuleMode: LateRuleMode = payrollSettings.late_rule_mode === 'COUNT_ONLY' ? 'COUNT_ONLY' : 'WITH_THRESHOLD';
 
   let monthLateRecords: Array<{ id: string; employeeId: string; date: Date; lateMinutes: number; remarks: string | null }> = [];
   try {
@@ -330,40 +330,22 @@ export default async function AttendancePage({
       }
       if (lateMins <= 0) continue;
 
-      // Policy:
-      // 1. Only arrivals UNDER or EQUAL to 10 min (<= empThreshold) are eligible for grace allowance.
-      // 2. An employee gets at most 5 grace arrivals per month (lateGraceLimit = 5).
-      // 3. Any arrival > 10 min (e.g. 369m) is NOT under 10 min, so it is immediately considered LATE (0.5 day deduction).
-      // 4. Once 5 grace arrivals under 10 min are exhausted, all subsequent late arrivals (even 1 min) are deducted as LATE marks.
-      if (lateMins <= empThreshold) {
-        if (graceUsed < lateGraceLimit) {
-          graceUsed++;
-          lateInfoMap.set(rec.id, {
-            isLate: false,
-            isGrace: true,
-            lateMins,
-            threshold: empThreshold,
-            graceNumber: graceUsed,
-            reason: 'grace',
-          });
-        } else {
-          lateInfoMap.set(rec.id, {
-            isLate: true,
-            isGrace: false,
-            lateMins,
-            threshold: empThreshold,
-            reason: 'graceExhausted',
-          });
-        }
-      } else {
-        lateInfoMap.set(rec.id, {
-          isLate: true,
-          isGrace: false,
-          lateMins,
-          threshold: empThreshold,
-          reason: 'exceededWindow',
-        });
-      }
+      const lateEval = evaluateLateArrival({
+        lateMins,
+        graceUsed,
+        graceLimit: lateGraceLimit,
+        thresholdMins: empThreshold,
+        mode: lateRuleMode,
+      });
+      graceUsed = lateEval.nextGraceUsed;
+      lateInfoMap.set(rec.id, {
+        isLate: lateEval.isPenalized,
+        isGrace: lateEval.isGrace,
+        lateMins,
+        threshold: empThreshold,
+        graceNumber: lateEval.graceNumber,
+        reason: lateEval.reason,
+      });
     }
   }
 
@@ -861,8 +843,10 @@ export default async function AttendancePage({
                             const isLateWaivedInPayroll = waivedLateEmpIds.has(empDbId);
                             const lateTooltip = isLateWaivedInPayroll
                               ? `Late by ${effectiveLate}m (Waived in ${activeMonth}/${activeYear} Payroll — ₹0 deduction)`
+                              : lateRuleMode === 'COUNT_ONLY'
+                              ? `Late arrival: Exceeded ${lateGraceLimit} allowed lates (Count-Only policy, no minute limit). Arrived ${effectiveLate}m late - 0.5 day deduction`
                               : lateInfo?.reason === 'graceExhausted'
-                              ? `Late arrival: 10m grace allowance exhausted (${lateGraceLimit} grace days used). Arrived ${effectiveLate}m late - 0.5 day deduction`
+                              ? `Late arrival: ${lateInfo?.threshold ?? defaultLateThreshold}m grace allowance exhausted (${lateGraceLimit} grace days used). Arrived ${effectiveLate}m late - 0.5 day deduction`
                               : `Late arrival: Exceeded ${lateInfo?.threshold ?? 10}m grace limit (arrived ${effectiveLate}m late) - 0.5 day deduction`;
                             return (
                               <span
@@ -876,7 +860,9 @@ export default async function AttendancePage({
                               </span>
                             );
                           } else {
-                            const graceTooltip = `Within ${lateInfo?.threshold ?? 10}m grace allowance (Grace #${lateInfo?.graceNumber ?? 1}/${lateGraceLimit}, arrived ${effectiveLate}m late) - Free (No deduction)`;
+                            const graceTooltip = lateRuleMode === 'COUNT_ONLY'
+                              ? `Allowed late #${lateInfo?.graceNumber ?? 1}/${lateGraceLimit} (No minute threshold, arrived ${effectiveLate}m late) - Free (No deduction)`
+                              : `Within ${lateInfo?.threshold ?? 10}m grace allowance (Grace #${lateInfo?.graceNumber ?? 1}/${lateGraceLimit}, arrived ${effectiveLate}m late) - Free (No deduction)`;
                             return (
                               <span
                                 style={{ color: '#64748b' }}

@@ -1,5 +1,5 @@
 import { getEmployeeById, isEmployeeSandwichRuleEnabled, isEmployeeMissingPunchPenaltyEnabled, isEmployeeSuddenLeavePenaltyEnabled, getEmployeeClinicalSkills, getSalaryStructureOtAfterShiftEnd } from '@/actions/employees';
-import { getPaidLeaveBalance } from '@/actions/payroll';
+import { getPaidLeaveBalance, getPayrollSettings } from '@/actions/payroll';
 import { formatINR, getMonthName, formatDateDDMMYYYY } from '@/lib/currency-utils';
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
@@ -47,7 +47,14 @@ export default async function EmployeeDetailPage({
     : 0;
 
   const now = new Date();
-  const leaveBalance = await getPaidLeaveBalance(employee.id, now.getFullYear(), now.getMonth() + 1, '');
+  const [leaveBalance, payrollSettings] = await Promise.all([
+    getPaidLeaveBalance(employee.id, now.getFullYear(), now.getMonth() + 1, ''),
+    getPayrollSettings(),
+  ]);
+  const lateGraceCount = Number(payrollSettings.late_allowed_grace_count ?? 5);
+  const lateRuleText = payrollSettings.late_rule_mode === 'COUNT_ONLY'
+    ? `Active (${lateGraceCount} Late Allowed, No Min Limit; ${lateGraceCount + 1}th+ = 0.5 Day LOP)`
+    : `Active (${lateGraceCount} Grace @ ${(employee as any).lateThresholdMinutes ?? payrollSettings.late_threshold_minutes ?? 10}m; ${lateGraceCount + 1}th+ = 0.5 Day LOP)`;
   const rawSkills = (employee as any).clinicalSkills ?? await getEmployeeClinicalSkills(employee.id);
   const clinicalSkills = parseClinicalSkills(rawSkills);
 
@@ -158,7 +165,7 @@ export default async function EmployeeDetailPage({
             <InfoRow label="Overtime After" value={`${Number((employee as any).overtimeAfterHours ?? employee.standardWorkingHours ?? 9)} Hours`} />
             {canPolicies && (
               <>
-                <InfoRow label="Strict Late Penalty" value={(employee as any).strictLateRule === true ? 'Active (5 Grace @ 10m; 6th+ Late = 0.5 Day LOP)' : 'Disabled (Off)'} />
+                <InfoRow label="Strict Late Penalty" value={(employee as any).strictLateRule === true ? lateRuleText : 'Disabled (Off)'} />
                 <InfoRow label="Sandwich Rule" value={isSandwichRule ? 'Active (Weekly-offs between leaves converted to LOP)' : 'Disabled (Off)'} />
                 <InfoRow label="Missing Punch Rule" value={isMissingPunchPenalty ? 'Active (0.5 Day Deduction per missing punch)' : 'Disabled (Off - Exempt)'} />
                 <InfoRow label="Sudden Leave Penalty" value={isSuddenLeavePenalty ? 'Active (Sudden / Unapproved = 2x Deduction)' : 'Disabled (Off)'} />
