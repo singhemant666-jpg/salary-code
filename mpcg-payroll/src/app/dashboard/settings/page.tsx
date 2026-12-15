@@ -57,7 +57,7 @@ export default function SettingsPage() {
   useEffect(() => {
     async function fetchDbSettings() {
       try {
-        const response = await fetch('/api/biometric/settings');
+        const response = await fetch('/api/biometric/settings', { cache: 'no-store' });
         if (response.ok) {
           const dbSettings = await response.json();
           setSettings(prev => ({ ...prev, ...dbSettings }));
