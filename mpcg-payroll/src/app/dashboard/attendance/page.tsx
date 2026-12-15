@@ -227,6 +227,18 @@ export default async function AttendancePage({
   }
 
   // Fetch approved leaves from Leave Management for the active period
+  // Check if monthly payroll has waived late coming deductions for any employees in this active period
+  const waivedLateEmpIds = new Set<string>();
+  try {
+    const waiveRows: Array<{ employeeId: string }> = await prisma.$queryRaw`
+      SELECT employeeId FROM monthly_payroll
+      WHERE month = ${activeMonth} AND year = ${activeYear} AND waiveLatePenaltyDeduction = 1
+    `;
+    for (const r of waiveRows) {
+      waivedLateEmpIds.add(r.employeeId);
+    }
+  } catch {}
+
   let approvedLeaveCount = 0;
   try {
     approvedLeaveCount = await prisma.leave.count({
@@ -846,15 +858,21 @@ export default async function AttendancePage({
                           const isLate = lateInfo ? lateInfo.isLate : effectiveLate > Number(rec.employee?.lateThresholdMinutes || 10);
 
                           if (isLate) {
-                            const lateTooltip = lateInfo?.reason === 'graceExhausted'
+                            const isLateWaivedInPayroll = waivedLateEmpIds.has(empDbId);
+                            const lateTooltip = isLateWaivedInPayroll
+                              ? `Late by ${effectiveLate}m (Waived in ${activeMonth}/${activeYear} Payroll — ₹0 deduction)`
+                              : lateInfo?.reason === 'graceExhausted'
                               ? `Late arrival: 10m grace allowance exhausted (${lateGraceLimit} grace days used). Arrived ${effectiveLate}m late - 0.5 day deduction`
                               : `Late arrival: Exceeded ${lateInfo?.threshold ?? 10}m grace limit (arrived ${effectiveLate}m late) - 0.5 day deduction`;
                             return (
                               <span
-                                style={{ color: '#f59e0b', fontWeight: 600 }}
+                                style={{ color: isLateWaivedInPayroll ? '#34d399' : '#f59e0b', fontWeight: 600 }}
                                 title={lateTooltip}
                               >
-                                {effectiveLate}m <span className="text-xs" style={{ color: '#f87171' }}>late</span>
+                                {effectiveLate}m{' '}
+                                <span className="text-xs" style={{ color: isLateWaivedInPayroll ? '#34d399' : '#f87171' }}>
+                                  {isLateWaivedInPayroll ? 'late (waived)' : 'late'}
+                                </span>
                               </span>
                             );
                           } else {

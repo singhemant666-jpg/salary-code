@@ -199,6 +199,29 @@ export async function createPayrollPeriod(month: number, year: number): Promise<
       },
     });
 
+    // Preserve month-wide bulk waivers if already active for this period
+    let inheritLateWaive = false;
+    let inheritSuddenWaive = false;
+    let inheritLateReason: string | null = null;
+    let inheritSuddenReason: string | null = null;
+    try {
+      const existingWaiveRows: any[] = await prisma.$queryRaw`
+        SELECT waiveLatePenaltyDeduction, waiveLatePenaltyReason, waiveSuddenLeaveDeduction, waiveSuddenLeaveReason
+        FROM monthly_payroll
+        WHERE month = ${month} AND year = ${year}
+      `;
+      if (existingWaiveRows.length > 0) {
+        if (existingWaiveRows.every((r) => Boolean(r.waiveLatePenaltyDeduction))) {
+          inheritLateWaive = true;
+          inheritLateReason = existingWaiveRows.find((r) => r.waiveLatePenaltyReason)?.waiveLatePenaltyReason || null;
+        }
+        if (existingWaiveRows.every((r) => Boolean(r.waiveSuddenLeaveDeduction))) {
+          inheritSuddenWaive = true;
+          inheritSuddenReason = existingWaiveRows.find((r) => r.waiveSuddenLeaveReason)?.waiveSuddenLeaveReason || null;
+        }
+      }
+    } catch {}
+
     let created = 0;
     let skipped = 0;
 
@@ -224,7 +247,7 @@ export async function createPayrollPeriod(month: number, year: number): Promise<
         continue;
       }
 
-      await prisma.monthlyPayroll.create({
+      const createdPayroll = await prisma.monthlyPayroll.create({
         data: {
           employeeId: employee.id,
           month,
@@ -237,6 +260,19 @@ export async function createPayrollPeriod(month: number, year: number): Promise<
           status: 'DRAFT',
         },
       });
+
+      if (inheritLateWaive || inheritSuddenWaive) {
+        try {
+          await prisma.$executeRawUnsafe(
+            'UPDATE monthly_payroll SET waiveLatePenaltyDeduction = ?, waiveLatePenaltyReason = ?, waiveSuddenLeaveDeduction = ?, waiveSuddenLeaveReason = ? WHERE id = ?',
+            inheritLateWaive ? 1 : 0,
+            inheritLateReason,
+            inheritSuddenWaive ? 1 : 0,
+            inheritSuddenReason,
+            createdPayroll.id
+          );
+        } catch {}
+      }
 
       created++;
     }
@@ -1231,10 +1267,16 @@ export async function calculateAllPayrollsInternal(month: number, year: number):
     let calculated = 0;
     let errors = 0;
 
-    for (const payroll of payrolls) {
-      const result = await calculateEmployeePayrollInternal(payroll.id);
-      if (result.success) calculated++;
-      else errors++;
+    const BATCH_SIZE = 10;
+    for (let i = 0; i < payrolls.length; i += BATCH_SIZE) {
+      const chunk = payrolls.slice(i, i + BATCH_SIZE);
+      const results = await Promise.all(
+        chunk.map((payroll) => calculateEmployeePayrollInternal(payroll.id))
+      );
+      for (const result of results) {
+        if (result.success) calculated++;
+        else errors++;
+      }
     }
 
     return {
@@ -2552,7 +2594,11 @@ async function bulkTogglePenaltyWaive(
     await ensureDatabaseSchemaSynced();
 
     const payrolls = await prisma.monthlyPayroll.findMany({
-      where: { month, year },
+      where: {
+        month,
+        year,
+        employee: { status: 'ACTIVE' },
+      },
       select: { id: true, employeeId: true },
     });
 
@@ -2581,14 +2627,22 @@ async function bulkTogglePenaltyWaive(
     }
 
     let updatedCount = 0;
-    for (const p of payrolls) {
-      const res = await calculateEmployeePayrollInternal(
-        p.id,
-        type === 'LATE'
-          ? { waiveLatePenaltyDeduction: waive, waiveLatePenaltyReason: reasonText || undefined }
-          : { waiveSuddenLeaveDeduction: waive, waiveSuddenLeaveReason: reasonText || undefined }
+    const BATCH_SIZE = 10;
+    for (let i = 0; i < payrolls.length; i += BATCH_SIZE) {
+      const chunk = payrolls.slice(i, i + BATCH_SIZE);
+      const results = await Promise.all(
+        chunk.map((p) =>
+          calculateEmployeePayrollInternal(
+            p.id,
+            type === 'LATE'
+              ? { waiveLatePenaltyDeduction: waive, waiveLatePenaltyReason: reasonText || undefined }
+              : { waiveSuddenLeaveDeduction: waive, waiveSuddenLeaveReason: reasonText || undefined }
+          )
+        )
       );
-      if (res.success) updatedCount++;
+      for (const res of results) {
+        if (res.success) updatedCount++;
+      }
     }
 
     const label = type === 'LATE' ? 'Late Coming Penalty' : 'Sudden Leave Penalty';
@@ -2603,9 +2657,12 @@ async function bulkTogglePenaltyWaive(
     });
 
     try {
-      revalidatePath('/dashboard/payroll');
+      revalidatePath('/dashboard');
+      revalidatePath('/dashboard/payroll', 'layout');
+      revalidatePath('/dashboard/attendance');
       revalidatePath('/dashboard/reports');
       revalidatePath('/dashboard/salary-slips');
+      revalidatePath('/portal');
     } catch {}
 
     return {

@@ -245,7 +245,19 @@ export default function SalaryCalculationBreakdown({ payroll, employee, suddenLe
                   <Clock size={14} /> Late Mark Policy
                 </div>
                 <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '0.3rem', lineHeight: '1.4' }}>
-                  • <b>Late Mark Policy (5 Grace Days)</b>: First 5 late arrivals past 10 minutes are allowed as grace (no deduction). After 5 grace days are exhausted, all late arrivals count as a 0.5-day (half-day) salary deduction even if 1 minute late.
+                  • <b>Late Mark Policy (5 Grace Days)</b>: First 5 late arrivals past 10 minutes are allowed as grace (no deduction). After 5 grace days are exhausted, all late arrivals count as a 0.5-day (half-day) salary deduction even if 1 minute late.<br />
+                  • Status:{' '}
+                  {Boolean((payroll as any).waiveLatePenaltyDeduction) ? (
+                    <span style={{ color: '#4ade80', fontWeight: 600 }}>
+                      ✓ Waived for this month (₹0 deducted){(payroll as any).waiveLatePenaltyReason ? ` — ${(payroll as any).waiveLatePenaltyReason}` : ''}
+                    </span>
+                  ) : Number((payroll as any).latePenaltyDeduction || 0) > 0 ? (
+                    <span style={{ color: '#f87171', fontWeight: 600 }}>
+                      ⚠️ {Number((payroll as any).latePenaltyDays || 0)}d Late Penalty ({formatINR(Number((payroll as any).latePenaltyDeduction || 0))})
+                    </span>
+                  ) : (
+                    '✓ No Late Penalty Deducted'
+                  )}
                 </div>
               </div>
 
