@@ -10,6 +10,15 @@ import { isDefaultTdsDesignation, isDoctorProfession } from '@/lib/salary-calcul
 import { sendSalarySlipEmail, getSMTPSettings, SMTPSettings } from '@/lib/email';
 import { getSalaryStructureForPayrollPeriod } from '@/actions/payroll';
 import { ensureDatabaseSchemaSynced } from '@/lib/db-auto-migrate';
+import { getLetterheadDataUri, getLetterheadVersionTag } from '@/lib/letterhead';
+import { enqueuePdfRender } from '@/lib/pdf-queue';
+import { isS3Configured, getSalarySlipBufferFromS3 } from '@/lib/s3';
+import {
+  buildSalarySlipFileName,
+  buildSalarySlipStorageKey,
+  computeSalarySlipVersionHash,
+  extractS3KeyFromLocation,
+} from '@/lib/salary-slip-version';
 import { revalidatePath } from 'next/cache';
 import fs from 'fs/promises';
 import path from 'path';
@@ -26,6 +35,7 @@ async function generateSalarySlipBuffer(payrollId: string) {
   const payroll = await prisma.monthlyPayroll.findUnique({
     where: { id: payrollId },
     include: {
+      salarySlip: true,
       employee: {
         include: {
           salaryStructures: {
@@ -40,22 +50,15 @@ async function generateSalarySlipBuffer(payrollId: string) {
   if (!payroll) throw new Error('Payroll record not found');
 
   const savedConfig = await getSalarySlipLayoutConfig();
-
-  // Load header image if present
-  let headerImageBase64: string | undefined;
-  try {
-    const headerPath = path.join(process.cwd(), 'public', 'header.png');
-    const headerBuf = await fs.readFile(headerPath);
-    headerImageBase64 = `data:image/png;base64,${headerBuf.toString('base64')}`;
-  } catch (err) {
-    console.warn('Header image not found:', err);
-  }
-
   const monthName = getMonthName(payroll.month);
-  const sanitizeName = payroll.employee.name.replace(/[^a-zA-Z0-9]/g, '_');
   const rawEmpId = (payroll.employee.employeeId || '').trim();
   const cleanEmpId = rawEmpId.startsWith('MPC-') ? rawEmpId : `MPC-${rawEmpId}`;
-  const fileName = `${cleanEmpId}_${sanitizeName}_${monthName}_${payroll.year}.pdf`;
+  const fileName = buildSalarySlipFileName(
+    payroll.employee.employeeId,
+    payroll.employee.name,
+    monthName,
+    payroll.year
+  );
 
   const activeSalary = await getSalaryStructureForPayrollPeriod(payroll.employeeId, payroll.month, payroll.year);
   let initialSalaryVal = (activeSalary?.initialSalary && Number(activeSalary.initialSalary) > 0)
@@ -107,112 +110,214 @@ async function generateSalarySlipBuffer(payrollId: string) {
 
   const perDayRate = (Number(payroll.basicSalary || payroll.grossSalary || 0)) / 30;
   const suddenPenalty = Number((payroll as any).suddenLeavePenaltyDeduction || 0);
-  const combinedLop = Math.max(0, Math.round((Number(payroll.lopDeduction || 0) - suddenPenalty) * 100) / 100);
+  const latePenalty = Number((payroll as any).latePenaltyDeduction || 0);
+  const combinedLop = Math.max(0, Math.round((Number(payroll.lopDeduction || 0) - suddenPenalty - latePenalty) * 100) / 100);
   const actualLopDays = perDayRate > 0 && combinedLop > 0 ? Math.round((combinedLop / perDayRate) * 10) / 10 : 0;
 
-  const pdfBuffer = await renderToBuffer(
-    SalarySlipDocument({
-      employeeName: payroll.employee.name,
-      employeeId: payroll.employee.employeeId,
-      panNumber: payroll.employee.panNumber || '—',
-      joiningDate: formatDateDDMMYYYY(payroll.employee.joiningDate),
-      exitDate: (payroll.employee as any).exitDate ? formatDateDDMMYYYY((payroll.employee as any).exitDate) : undefined,
-      initialSalary: initialSalaryVal,
-      bankName: payroll.employee.bankName || '—',
-      accountNumber: payroll.employee.accountNumber || '—',
-      ifscCode: payroll.employee.ifscCode || '—',
-      designation: payroll.employee.designation || '',
-      department: payroll.employee.department || '',
-      month: payroll.month,
-      year: payroll.year,
-      payDate: formatDateDDMMYYYY(new Date()),
-      paidDays: Number(payroll.presentDays),
-      lopDays: actualLopDays,
-      leaveDays: Number(payroll.paidLeaveDays),
-      basicSalary: Number(payroll.basicSalary),
-      hra: Number(payroll.hra),
-      conveyance: Number(payroll.conveyance),
-      otherAllowance: Number(payroll.otherAllowance),
-      incentive: Number(payroll.incentiveAmount),
-      overtime: Number(payroll.overtimeAmount),
-      bonus: Number(payroll.bonusAmount),
-      bonusReason: (payroll as any).bonusReason || undefined,
-      additionalEarningAmount: Number((payroll as any).additionalEarningAmount || (payroll as any).bonusAmount || 0),
-      additionalEarningName: (payroll as any).additionalEarningName || (payroll as any).bonusReason || undefined,
-      unusedLeaveAmount: Number((payroll as any).paidLeaveAdjustment || 0) > 0
-        ? Math.round(Number((payroll as any).paidLeaveAdjustment) * (Number(payroll.basicSalary || 0) / 30) * 100) / 100
-        : 0,
-      grossSalary: Number(payroll.grossSalary),
-      lopDeduction: Number(payroll.lopDeduction),
-      latePenaltyDeduction: Number((payroll as any).latePenaltyDeduction || 0),
-      suddenLeavePenaltyDeduction: Number((payroll as any).suddenLeavePenaltyDeduction || 0),
-      suddenLeavePenaltyDays: Number((payroll as any).suddenLeavePenaltyDays || 0),
-      shortHoursDeduction: Number((payroll as any).shortHoursDeduction || 0),
-      shortWorkingHours: Number((payroll as any).shortWorkingHours || 0),
-      holdSalaryDeduction: Number((payroll as any).holdSalaryDeduction || 0),
-      holdSalaryReleaseAmount: Number((payroll as any).holdSalaryReleaseAmount || 0),
-      advanceDeduction: Number(payroll.advanceDeduction),
-      loanDeduction: Number(payroll.loanDeduction),
-      otherDeduction: Number(payroll.otherDeduction),
-      pfDeduction: Number(payroll.pfDeduction),
-      tdsDeduction: tdsDeductionVal,
-      totalDeduction: totalDeductionVal,
-      netSalary: netSalaryVal,
-      headerImageBase64,
-      companyName: savedConfig.companyName,
-      slipTitle: savedConfig.slipTitle,
-      noteText: savedConfig.noteText,
-      showHeaderLogo: savedConfig.showHeaderLogo,
-      showSignatures: savedConfig.showSignatures,
-      showHra: savedConfig.showHra,
-      showConveyance: savedConfig.showConveyance,
-      showIncentive: savedConfig.showIncentive,
-      showOvertime: savedConfig.showOvertime,
-      sig1Label: savedConfig.sig1Label,
-      sig2Label: savedConfig.sig2Label,
-      sig3Label: savedConfig.sig3Label,
-      sig4Label: savedConfig.sig4Label,
-      customEarnings: (savedConfig.customEarnings || [])
-        .filter(e => e.enabled && Number(e.defaultValue || 0) > 0)
-        .map(e => ({ name: e.name, amount: Number(e.defaultValue || 0) })),
-      customDeductions: (savedConfig.customDeductions || [])
-        .map(d => {
-          let amount = 0;
-          if (isProfessionalTax(d.name)) {
-            const isDoctor = isDoctorProfession(payroll.employee.designation);
-            const isPtWaived = Boolean((payroll as any).waivePtDeduction);
-            const isPtApplicable = (payroll.employee as any).ptApplicable !== false;
-            if (!isPtApplicable || isPtWaived || (isDoctor && tdsDeductionVal > 0)) {
-              amount = 0;
-            } else if ((payroll as any).ptDeduction !== undefined && (payroll as any).ptDeduction !== null) {
-              amount = Number((payroll as any).ptDeduction);
-            } else {
-              amount = getCustomDeductionAmount(
-                d,
-                payroll.employee.gender,
-                Number(payroll.basicSalary) + Number(payroll.hra) + Number(payroll.conveyance) + Number(payroll.otherAllowance),
-                payroll.month,
-                {
-                  designation: payroll.employee.designation,
-                  isTdsDeducted: tdsDeductionVal > 0,
-                  isPtWaived,
-                  ptApplicable: isPtApplicable,
-                }
-              );
+  const customEarnings = (savedConfig.customEarnings || [])
+    .filter((e) => e.enabled && Number(e.defaultValue || 0) > 0)
+    .map((e) => ({ name: e.name, amount: Number(e.defaultValue || 0) }));
+
+  const customDeductions = (savedConfig.customDeductions || [])
+    .map((d) => {
+      let amount = 0;
+      if (isProfessionalTax(d.name)) {
+        const isDoctor = isDoctorProfession(payroll.employee.designation);
+        const isPtWaived = Boolean((payroll as any).waivePtDeduction);
+        const isPtApplicable = (payroll.employee as any).ptApplicable !== false;
+        if (!isPtApplicable || isPtWaived || (isDoctor && tdsDeductionVal > 0)) {
+          amount = 0;
+        } else if ((payroll as any).ptDeduction !== undefined && (payroll as any).ptDeduction !== null) {
+          amount = Number((payroll as any).ptDeduction);
+        } else {
+          amount = getCustomDeductionAmount(
+            d,
+            payroll.employee.gender,
+            Number(payroll.basicSalary) + Number(payroll.hra) + Number(payroll.conveyance) + Number(payroll.otherAllowance),
+            payroll.month,
+            {
+              designation: payroll.employee.designation,
+              isTdsDeducted: tdsDeductionVal > 0,
+              isPtWaived,
+              ptApplicable: isPtApplicable,
             }
-          } else {
-            amount = getCustomDeductionAmount(
-              d,
-              payroll.employee.gender,
-              Number(payroll.basicSalary) + Number(payroll.hra) + Number(payroll.conveyance) + Number(payroll.otherAllowance),
-              payroll.month
-            );
-          }
-          return { name: d.name, amount };
-        })
-        .filter(d => d.amount > 0),
+          );
+        }
+      } else {
+        amount = getCustomDeductionAmount(
+          d,
+          payroll.employee.gender,
+          Number(payroll.basicSalary) + Number(payroll.hra) + Number(payroll.conveyance) + Number(payroll.otherAllowance),
+          payroll.month
+        );
+      }
+      return { name: d.name, amount };
     })
-  );
+    .filter((d) => d.amount > 0);
+
+  const unusedLeaveAmount = Number((payroll as any).paidLeaveAdjustment || 0) > 0
+    ? Math.round(Number((payroll as any).paidLeaveAdjustment) * (Number(payroll.basicSalary || 0) / 30) * 100) / 100
+    : 0;
+  const joiningDateStr = formatDateDDMMYYYY(payroll.employee.joiningDate);
+  const exitDateStr = (payroll.employee as any).exitDate
+    ? formatDateDDMMYYYY((payroll.employee as any).exitDate)
+    : undefined;
+
+  const letterheadTag = await getLetterheadVersionTag(savedConfig.showHeaderLogo);
+  const versionHash = computeSalarySlipVersionHash({
+    templateVersion: 2,
+    payrollId: payroll.id,
+    employeeName: payroll.employee.name,
+    employeeId: payroll.employee.employeeId,
+    panNumber: payroll.employee.panNumber || '',
+    joiningDate: joiningDateStr,
+    exitDate: exitDateStr || '',
+    initialSalary: initialSalaryVal || 0,
+    bankName: payroll.employee.bankName || '',
+    accountNumber: payroll.employee.accountNumber || '',
+    ifscCode: payroll.employee.ifscCode || '',
+    designation: payroll.employee.designation || '',
+    department: payroll.employee.department || '',
+    month: payroll.month,
+    year: payroll.year,
+    paidDays: Number(payroll.presentDays),
+    lopDays: actualLopDays,
+    leaveDays: Number(payroll.paidLeaveDays),
+    basicSalary: Number(payroll.basicSalary),
+    hra: Number(payroll.hra),
+    conveyance: Number(payroll.conveyance),
+    otherAllowance: Number(payroll.otherAllowance),
+    incentive: Number(payroll.incentiveAmount),
+    overtime: Number(payroll.overtimeAmount),
+    bonus: Number(payroll.bonusAmount),
+    bonusReason: (payroll as any).bonusReason || '',
+    additionalEarningAmount: Number((payroll as any).additionalEarningAmount || (payroll as any).bonusAmount || 0),
+    additionalEarningName: (payroll as any).additionalEarningName || (payroll as any).bonusReason || '',
+    unusedLeaveAmount,
+    grossSalary: Number(payroll.grossSalary),
+    lopDeduction: Number(payroll.lopDeduction),
+    latePenaltyDeduction: latePenalty,
+    suddenLeavePenaltyDeduction: suddenPenalty,
+    suddenLeavePenaltyDays: Number((payroll as any).suddenLeavePenaltyDays || 0),
+    shortHoursDeduction: Number((payroll as any).shortHoursDeduction || 0),
+    shortWorkingHours: Number((payroll as any).shortWorkingHours || 0),
+    holdSalaryDeduction: Number((payroll as any).holdSalaryDeduction || 0),
+    holdSalaryReleaseAmount: Number((payroll as any).holdSalaryReleaseAmount || 0),
+    advanceDeduction: Number(payroll.advanceDeduction),
+    loanDeduction: Number(payroll.loanDeduction),
+    otherDeduction: Number(payroll.otherDeduction),
+    otherDeductionNote: payroll.otherDeductionNote || '',
+    pfDeduction: Number(payroll.pfDeduction),
+    tdsDeduction: tdsDeductionVal,
+    totalDeduction: totalDeductionVal,
+    netSalary: netSalaryVal,
+    companyName: savedConfig.companyName,
+    slipTitle: savedConfig.slipTitle,
+    noteText: savedConfig.noteText,
+    showHeaderLogo: savedConfig.showHeaderLogo,
+    letterheadTag,
+    showSignatures: savedConfig.showSignatures,
+    showHra: savedConfig.showHra ?? true,
+    showConveyance: savedConfig.showConveyance ?? true,
+    showIncentive: savedConfig.showIncentive,
+    showOvertime: savedConfig.showOvertime,
+    sig1Label: savedConfig.sig1Label,
+    sig2Label: savedConfig.sig2Label,
+    sig3Label: savedConfig.sig3Label,
+    sig4Label: savedConfig.sig4Label,
+    customEarnings,
+    customDeductions,
+  });
+
+  const s3Key = buildSalarySlipStorageKey(payroll.year, monthName, fileName, versionHash);
+  const versionSuffix = `_v${versionHash}.pdf`;
+  let pdfBuffer: Buffer | null = null;
+
+  if (payroll.salarySlip?.filePath?.endsWith(versionSuffix)) {
+    if (isS3Configured()) {
+      const storedKey = extractS3KeyFromLocation(payroll.salarySlip.filePath) || s3Key;
+      pdfBuffer = await getSalarySlipBufferFromS3(storedKey);
+    } else {
+      const uploadsRoot = path.resolve(process.cwd(), 'salary-slips');
+      const localPath = path.resolve(uploadsRoot, String(payroll.year), monthName, path.basename(s3Key));
+      if (localPath.startsWith(uploadsRoot)) {
+        try {
+          pdfBuffer = await fs.readFile(localPath);
+        } catch {}
+      }
+    }
+  }
+
+  if (!pdfBuffer) {
+    pdfBuffer = await enqueuePdfRender(`slip:${payroll.id}:${versionHash}`, async () => {
+      const headerImageBase64 = await getLetterheadDataUri(savedConfig.showHeaderLogo);
+      return renderToBuffer(
+        SalarySlipDocument({
+          employeeName: payroll.employee.name,
+          employeeId: payroll.employee.employeeId,
+          panNumber: payroll.employee.panNumber || '—',
+          joiningDate: joiningDateStr,
+          exitDate: exitDateStr,
+          initialSalary: initialSalaryVal,
+          bankName: payroll.employee.bankName || '—',
+          accountNumber: payroll.employee.accountNumber || '—',
+          ifscCode: payroll.employee.ifscCode || '—',
+          designation: payroll.employee.designation || '',
+          department: payroll.employee.department || '',
+          month: payroll.month,
+          year: payroll.year,
+          payDate: formatDateDDMMYYYY(new Date()),
+          paidDays: Number(payroll.presentDays),
+          lopDays: actualLopDays,
+          leaveDays: Number(payroll.paidLeaveDays),
+          basicSalary: Number(payroll.basicSalary),
+          hra: Number(payroll.hra),
+          conveyance: Number(payroll.conveyance),
+          otherAllowance: Number(payroll.otherAllowance),
+          incentive: Number(payroll.incentiveAmount),
+          overtime: Number(payroll.overtimeAmount),
+          bonus: Number(payroll.bonusAmount),
+          bonusReason: (payroll as any).bonusReason || undefined,
+          additionalEarningAmount: Number((payroll as any).additionalEarningAmount || (payroll as any).bonusAmount || 0),
+          additionalEarningName: (payroll as any).additionalEarningName || (payroll as any).bonusReason || undefined,
+          unusedLeaveAmount,
+          grossSalary: Number(payroll.grossSalary),
+          lopDeduction: Number(payroll.lopDeduction),
+          latePenaltyDeduction: latePenalty,
+          suddenLeavePenaltyDeduction: suddenPenalty,
+          suddenLeavePenaltyDays: Number((payroll as any).suddenLeavePenaltyDays || 0),
+          shortHoursDeduction: Number((payroll as any).shortHoursDeduction || 0),
+          shortWorkingHours: Number((payroll as any).shortWorkingHours || 0),
+          holdSalaryDeduction: Number((payroll as any).holdSalaryDeduction || 0),
+          holdSalaryReleaseAmount: Number((payroll as any).holdSalaryReleaseAmount || 0),
+          advanceDeduction: Number(payroll.advanceDeduction),
+          loanDeduction: Number(payroll.loanDeduction),
+          otherDeduction: Number(payroll.otherDeduction),
+          otherDeductionNote: payroll.otherDeductionNote || undefined,
+          pfDeduction: Number(payroll.pfDeduction),
+          tdsDeduction: tdsDeductionVal,
+          totalDeduction: totalDeductionVal,
+          netSalary: netSalaryVal,
+          headerImageBase64,
+          companyName: savedConfig.companyName,
+          slipTitle: savedConfig.slipTitle,
+          noteText: savedConfig.noteText,
+          showHeaderLogo: savedConfig.showHeaderLogo,
+          showSignatures: savedConfig.showSignatures,
+          showHra: savedConfig.showHra,
+          showConveyance: savedConfig.showConveyance,
+          showIncentive: savedConfig.showIncentive,
+          showOvertime: savedConfig.showOvertime,
+          sig1Label: savedConfig.sig1Label,
+          sig2Label: savedConfig.sig2Label,
+          sig3Label: savedConfig.sig3Label,
+          sig4Label: savedConfig.sig4Label,
+          customEarnings,
+          customDeductions,
+        })
+      );
+    });
+  }
 
   return {
     payroll,

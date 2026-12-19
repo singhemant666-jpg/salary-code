@@ -1012,14 +1012,15 @@ export default function PayrollTable({
                           View
                         </Link>
                         {p.status !== 'DRAFT' && (
-                          <Link
+                          <a
                             href={`/api/salary-slip/${p.id}`}
                             className="btn btn-ghost btn-sm text-accent"
                             style={{ textDecoration: 'none', fontWeight: 600 }}
                             target="_blank"
+                            rel="noopener noreferrer"
                           >
                             PDF
-                          </Link>
+                          </a>
                         )}
                       </div>
                     </td>

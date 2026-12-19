@@ -101,14 +101,14 @@ export default async function SalarySlipsPage({
   const pendingCount = formattedSlips.length - deliveredCount;
   const totalTransferredAmount = formattedSlips.reduce((sum, s) => sum + (s.netSalary || 0), 0);
 
-  const showHeaderLogo = params.showHeaderLogo !== 'false';
-  const showSignatures = params.showSignatures === 'true';
-  const showHra = params.showHra !== 'false';
-  const showConveyance = params.showConveyance !== 'false';
-  const showIncentive = params.showIncentive !== 'false';
-  const showOvertime = params.showOvertime !== 'false';
-
-  const queryStr = `?showHeaderLogo=${showHeaderLogo}&showSignatures=${showSignatures}&showHra=${showHra}&showConveyance=${showConveyance}&showIncentive=${showIncentive}&showOvertime=${showOvertime}`;
+  // Only forward explicit query overrides; otherwise /api/salary-slip uses the saved DB layout config
+  const overrideParams = new URLSearchParams();
+  for (const key of ['showHeaderLogo', 'showSignatures', 'showHra', 'showConveyance', 'showIncentive', 'showOvertime'] as const) {
+    if (params[key] !== undefined) {
+      overrideParams.set(key, String(params[key]));
+    }
+  }
+  const queryStr = overrideParams.toString() ? `?${overrideParams.toString()}` : '';
 
   return (
     <div className="animate-fade-in">

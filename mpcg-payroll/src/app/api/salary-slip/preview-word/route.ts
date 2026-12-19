@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { generateSalarySlipWordHtml } from '@/lib/salary-slip-word';
 import { getSalarySlipLayoutConfig } from '@/actions/salary-slip-config';
+import { getLetterheadDataUri } from '@/lib/letterhead';
 import { auth } from '@/lib/auth';
 import { excelRound } from '@/lib/currency-utils';
-import path from 'path';
-import fs from 'fs/promises';
 
 export async function POST(request: NextRequest) {
   const session = await auth();
@@ -18,16 +17,7 @@ export async function POST(request: NextRequest) {
 
     const config = { ...savedConfig, ...bodyConfig };
 
-    let headerImageBase64: string | undefined;
-    if (config.showHeaderLogo) {
-      try {
-        const headerPath = path.join(process.cwd(), 'public', 'header.png');
-        const headerBuf = await fs.readFile(headerPath);
-        headerImageBase64 = `data:image/png;base64,${headerBuf.toString('base64')}`;
-      } catch (e) {
-        console.warn('Header image not found at public/header.png');
-      }
-    }
+    const headerImageBase64 = await getLetterheadDataUri(Boolean(config.showHeaderLogo));
 
     const enabledCustomEarnings = (config.customEarnings || [])
       .filter((e: any) => e.enabled && (Number(e.defaultValue) || 0) > 0)
@@ -93,6 +83,7 @@ export async function POST(request: NextRequest) {
       headers: {
         'Content-Type': 'application/msword',
         'Content-Disposition': 'attachment; filename="Sample_Salary_Slip_Template.doc"',
+        'Cache-Control': 'private, no-store',
       },
     });
   } catch (error: any) {

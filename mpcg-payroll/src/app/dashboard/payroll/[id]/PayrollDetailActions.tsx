@@ -5,7 +5,6 @@ import { useRouter } from 'next/navigation';
 import { calculateEmployeePayroll, approvePayroll, finalizePayroll } from '@/actions/payroll';
 import { sendSalarySlipWhatsAppAPI } from '@/actions/salary-slip-whatsapp';
 import { Calculator, CheckCircle, Lock, FileText, MessageSquare } from 'lucide-react';
-import Link from 'next/link';
 
 export default function PayrollDetailActions({ payrollId, status }: { payrollId: string; status: string }) {
   const router = useRouter();
@@ -108,15 +107,16 @@ export default function PayrollDetailActions({ payrollId, status }: { payrollId:
             {loading === 'whatsapp' ? 'Opening WhatsApp...' : 'Send WhatsApp'}
           </button>
 
-          <Link
+          <a
             href={`/api/salary-slip/${payrollId}`}
             className="btn btn-primary btn-sm"
             style={{ textDecoration: 'none' }}
             target="_blank"
+            rel="noopener noreferrer"
           >
             <FileText size={14} />
             Download PDF
-          </Link>
+          </a>
         </>
       )}
     </div>

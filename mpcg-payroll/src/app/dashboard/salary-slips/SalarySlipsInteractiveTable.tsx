@@ -823,14 +823,15 @@ export default function SalarySlipsInteractiveTable({
                           {isSendingThis ? 'Sending...' : emailSentAt ? '✓ Emailed' : 'Email'}
                         </button>
 
-                        <Link
+                        <a
                           href={`/api/salary-slip/${slip.payrollId}${queryStr}`}
                           className="btn btn-primary btn-sm"
                           style={{ textDecoration: 'none', gap: '0.3rem' }}
                           target="_blank"
+                          rel="noopener noreferrer"
                         >
                           <Download size={14} /> Download
-                        </Link>
+                        </a>
                       </div>
                     </td>
                   </tr>

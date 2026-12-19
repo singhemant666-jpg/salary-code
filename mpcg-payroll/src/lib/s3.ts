@@ -54,6 +54,17 @@ export function getS3Region(): string {
   return region;
 }
 
+function normalizeS3Key(key: string): string {
+  const trimmed = key.trim();
+  if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
+    try {
+      const url = new URL(trimmed);
+      return decodeURIComponent(url.pathname.replace(/^\/+/, ''));
+    } catch {}
+  }
+  return trimmed.replace(/\\/g, '/').replace(/^\/+/, '');
+}
+
 /**
  * Upload any file buffer to AWS S3.
  */
@@ -67,8 +78,8 @@ export async function uploadFileToS3(
     return { success: false, key, error: 'S3 is not configured (missing AWS_S3_BUCKET_NAME)' };
   }
 
+  const cleanKey = normalizeS3Key(key);
   try {
-    const cleanKey = key.replace(/\\/g, '/').replace(/^\/+/, '');
     await client.send(
       new PutObjectCommand({
         Bucket: bucketName,
@@ -82,8 +93,10 @@ export async function uploadFileToS3(
     const s3Url = `https://${bucketName}.s3.${region}.amazonaws.com/${cleanKey}`;
     return { success: true, key: cleanKey, s3Url };
   } catch (error: any) {
-    console.error('[S3] Failed to upload file to S3:', error);
-    return { success: false, key, error: error?.message || String(error) };
+    const errCode = error?.name || error?.Code || 'S3Error';
+    const errMsg = error?.message || String(error);
+    console.error(`[S3] Upload failed (${errCode}) for bucket="${bucketName}" key="${cleanKey}": ${errMsg}`);
+    return { success: false, key: cleanKey, error: `${errCode}: ${errMsg}` };
   }
 }
 
@@ -94,8 +107,8 @@ export async function getFileBufferFromS3(key: string): Promise<Buffer | null> {
   const client = getS3Client();
   if (!client || !bucketName) return null;
 
+  const cleanKey = normalizeS3Key(key);
   try {
-    const cleanKey = key.replace(/\\/g, '/').replace(/^\/+/, '');
     const response = await client.send(
       new GetObjectCommand({
         Bucket: bucketName,
@@ -105,8 +118,11 @@ export async function getFileBufferFromS3(key: string): Promise<Buffer | null> {
     if (!response.Body) return null;
     const byteArray = await response.Body.transformToByteArray();
     return Buffer.from(byteArray);
-  } catch (error) {
-    console.warn('[S3] Failed to download buffer from S3 for key:', key, error);
+  } catch (error: any) {
+    const errCode = error?.name || error?.Code || 'S3Error';
+    if (errCode !== 'NoSuchKey' && errCode !== 'NotFound') {
+      console.warn(`[S3] Download failed (${errCode}) for key="${cleanKey}":`, error?.message || error);
+    }
     return null;
   }
 }
@@ -118,8 +134,8 @@ export async function checkFileExistsInS3(key: string): Promise<boolean> {
   const client = getS3Client();
   if (!client || !bucketName) return false;
 
+  const cleanKey = normalizeS3Key(key);
   try {
-    const cleanKey = key.replace(/\\/g, '/').replace(/^\/+/, '');
     await client.send(
       new HeadObjectCommand({
         Bucket: bucketName,
@@ -139,8 +155,8 @@ export async function deleteFileFromS3(key: string): Promise<boolean> {
   const client = getS3Client();
   if (!client || !bucketName) return false;
 
+  const cleanKey = normalizeS3Key(key);
   try {
-    const cleanKey = key.replace(/\\/g, '/').replace(/^\/+/, '');
     await client.send(
       new DeleteObjectCommand({
         Bucket: bucketName,
@@ -148,8 +164,8 @@ export async function deleteFileFromS3(key: string): Promise<boolean> {
       })
     );
     return true;
-  } catch (error) {
-    console.warn('[S3] Failed to delete object from S3:', key, error);
+  } catch (error: any) {
+    console.warn(`[S3] Delete failed for key="${cleanKey}":`, error?.message || error);
     return false;
   }
 }
