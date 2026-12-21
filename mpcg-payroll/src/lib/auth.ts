@@ -13,6 +13,7 @@ interface CachedSessionUser {
 }
 
 const SESSION_USER_CACHE_TTL_MS = 10_000;
+const MAX_SESSION_CACHE_SIZE = 200;
 const sessionUserCache = new Map<string, CachedSessionUser>();
 
 export function invalidateUserSessionCache(userId?: string): void {
@@ -156,6 +157,14 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           if (freshUser) {
             const parsedPerms = parsePermissions(freshUser.permissions, freshUser.role);
             if (userId) {
+              if (sessionUserCache.size >= MAX_SESSION_CACHE_SIZE) {
+                for (const [k, v] of sessionUserCache.entries()) {
+                  if (v.expiresAt <= now) sessionUserCache.delete(k);
+                }
+                if (sessionUserCache.size >= MAX_SESSION_CACHE_SIZE) {
+                  sessionUserCache.clear();
+                }
+              }
               sessionUserCache.set(userId, {
                 role: freshUser.role as 'SUPER_ADMIN' | 'HR_ADMIN' | 'ACCOUNTANT' | 'EMPLOYEE',
                 status: String(freshUser.status || 'ACTIVE'),
