@@ -603,8 +603,8 @@ export async function updateLeaveStatus(
     const waSuffix = waSent
       ? ' (WhatsApp alert sent! 📱)'
       : waUrl
-      ? ' (WhatsApp link ready)'
-      : '';
+        ? ' (WhatsApp link ready)'
+        : '';
 
     return {
       success: true,
@@ -695,10 +695,10 @@ export async function syncLeaveToAttendance(leave: any) {
   const dayStatus = isSudden
     ? 'ABSENT'
     : leave.isHalfDay
-    ? 'HALF_DAY'
-    : isPaidLeave
-    ? 'PAID_LEAVE'
-    : 'UNPAID_LEAVE';
+      ? 'HALF_DAY'
+      : isPaidLeave
+        ? 'PAID_LEAVE'
+        : 'UNPAID_LEAVE';
 
   const timeInfo = leave.isHalfDay && leave.halfDayTime ? ` (${leave.halfDayTime})` : '';
   const cleanReason = (leave.reason || '').replace('[SUDDEN LEAVE]', '').trim();
@@ -729,7 +729,7 @@ export async function syncLeaveToAttendance(leave: any) {
       const parsed = JSON.parse(settingsRecords[0].value);
       if (Array.isArray(parsed)) weeklyOffDays = new Set(parsed);
     }
-  } catch {}
+  } catch { }
 
   for (let d = new Date(leave.fromDate); d <= leave.toDate; d.setDate(d.getDate() + 1)) {
     const dayDate = new Date(d);
@@ -866,7 +866,7 @@ async function cleanupLeaveFromAttendance(leave: any) {
       const parsed = JSON.parse(settingsRecords[0].value);
       if (Array.isArray(parsed)) weeklyOffDays = new Set(parsed);
     }
-  } catch {}
+  } catch { }
 
   const employee = await prisma.employee.findUnique({
     where: { id: leave.employeeId },
@@ -898,7 +898,7 @@ async function cleanupLeaveFromAttendance(leave: any) {
   });
   const isPostShiftOtOnly = activeSalary
     ? activeSalary.overtimeEligible !== false &&
-      Boolean((activeSalary as any).otOnlyAfterShiftEnd ?? await getSalaryStructureOtAfterShiftEnd(activeSalary.id))
+    Boolean((activeSalary as any).otOnlyAfterShiftEnd ?? await getSalaryStructureOtAfterShiftEnd(activeSalary.id))
     : false;
 
   for (let d = new Date(leave.fromDate); d <= leave.toDate; d.setDate(d.getDate() + 1)) {
@@ -922,10 +922,10 @@ async function cleanupLeaveFromAttendance(leave: any) {
       const dayStatus = isOtherSudden
         ? 'ABSENT'
         : otherLeave.isHalfDay
-        ? 'HALF_DAY'
-        : (otherLeave.leaveType === 'PAID_LEAVE' || otherLeave.leaveType === 'SICK_LEAVE' || otherLeave.leaveType === 'CASUAL_LEAVE')
-        ? 'PAID_LEAVE'
-        : 'UNPAID_LEAVE';
+          ? 'HALF_DAY'
+          : (otherLeave.leaveType === 'PAID_LEAVE' || otherLeave.leaveType === 'SICK_LEAVE' || otherLeave.leaveType === 'CASUAL_LEAVE')
+            ? 'PAID_LEAVE'
+            : 'UNPAID_LEAVE';
       const timeInfo = otherLeave.isHalfDay && otherLeave.halfDayTime ? ` (${otherLeave.halfDayTime})` : '';
       const cleanReason = (otherLeave.reason || '').replace('[SUDDEN LEAVE]', '').trim();
       const otherRemarks = isOtherSudden
@@ -972,7 +972,7 @@ async function cleanupLeaveFromAttendance(leave: any) {
           LIMIT 1
         `;
         shiftOverride = rows[0] || null;
-      } catch {}
+      } catch { }
     }
 
     const dayShiftStart = shiftOverride ? shiftOverride.shiftStartTime : ((employee as any)?.shiftStartTime || '09:00');
