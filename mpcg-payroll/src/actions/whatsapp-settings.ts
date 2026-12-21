@@ -2,6 +2,7 @@
 
 import { prisma } from '@/lib/prisma';
 import { revalidatePath } from 'next/cache';
+import { invalidatePayrollSettingCache } from '@/lib/settings-cache';
 import { getWhatsAppSettings, sendGupshupWhatsApp, WhatsAppSettings } from '@/lib/whatsapp';
 
 export async function fetchWhatsAppConfig(): Promise<WhatsAppSettings> {
@@ -24,6 +25,7 @@ export async function saveWhatsAppConfig(config: WhatsAppSettings) {
       },
     });
 
+    invalidatePayrollSettingCache('whatsapp_gupshup_config');
     revalidatePath('/dashboard/settings/whatsapp');
     return { success: true, message: 'WhatsApp Gupshup settings saved successfully!' };
   } catch (error: any) {

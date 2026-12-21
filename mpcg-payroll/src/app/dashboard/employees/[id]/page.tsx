@@ -23,49 +23,63 @@ export default async function EmployeeDetailPage({
   params: Promise<{ id: string }>;
   searchParams?: Promise<Record<string, string | undefined>>;
 }) {
-  const session = await auth();
+  const [session, { id }, sParams] = await Promise.all([
+    auth(),
+    params,
+    searchParams ? searchParams : Promise.resolve({} as Record<string, string | undefined>),
+  ]);
   const canEdit = hasPermission(session?.user, 'employees.edit');
   const canDelete = hasPermission(session?.user, 'employees.delete');
   const canSalary = hasPermission(session?.user, 'employees.salary');
   const canTax = hasPermission(session?.user, 'employees.tax') || canSalary;
   const canPolicies = hasPermission(session?.user, 'employees.policies') || hasPermission(session?.user, 'settings.payroll');
 
-  const { id } = await params;
-  const sParams = searchParams ? await searchParams : {};
   const returnUrl = sParams.returnUrl;
-  const employee = await getEmployeeById(id);
+  const now = new Date();
+
+  // Parallelize core employee fetch, documents, leave balance, and cached settings
+  const [employee, documents, leaveBalance, payrollSettings] = await Promise.all([
+    getEmployeeById(id),
+    prisma.employeeDocument.findMany({
+      where: { employeeId: id },
+      orderBy: { uploadedAt: 'desc' },
+    }),
+    getPaidLeaveBalance(id, now.getFullYear(), now.getMonth() + 1, ''),
+    getPayrollSettings(),
+  ]);
 
   if (!employee) notFound();
 
-  const isSandwichRule = await isEmployeeSandwichRuleEnabled(id);
-  const isMissingPunchPenalty = await isEmployeeMissingPunchPenaltyEnabled(id);
-  const isSuddenLeavePenalty = await isEmployeeSuddenLeavePenaltyEnabled(id);
-
+  const empAny = employee as any;
   const activeSalary = employee.salaryStructures.find((s: any) => s.isActive);
-  const otOnlyAfterShiftEnd = activeSalary
-    ? Boolean((activeSalary as any).otOnlyAfterShiftEnd ?? await getSalaryStructureOtAfterShiftEnd(activeSalary.id))
-    : false;
+
+  // Only fall back to raw SQL helpers if Prisma omitted a field (otherwise 0 extra DB queries)
+  const [
+    isSandwichRule,
+    isMissingPunchPenalty,
+    isSuddenLeavePenalty,
+    otOnlyAfterShiftEnd,
+    rawSkills,
+  ] = await Promise.all([
+    empAny.sandwichRule !== undefined ? Promise.resolve(Boolean(empAny.sandwichRule)) : isEmployeeSandwichRuleEnabled(id),
+    empAny.missingPunchPenalty !== undefined ? Promise.resolve(Boolean(empAny.missingPunchPenalty)) : isEmployeeMissingPunchPenaltyEnabled(id),
+    empAny.suddenLeavePenalty !== undefined ? Promise.resolve(Boolean(empAny.suddenLeavePenalty)) : isEmployeeSuddenLeavePenaltyEnabled(id),
+    activeSalary
+      ? ((activeSalary as any).otOnlyAfterShiftEnd !== undefined
+          ? Promise.resolve(Boolean((activeSalary as any).otOnlyAfterShiftEnd))
+          : getSalaryStructureOtAfterShiftEnd(activeSalary.id))
+      : Promise.resolve(false),
+    empAny.clinicalSkills !== undefined ? Promise.resolve(empAny.clinicalSkills) : getEmployeeClinicalSkills(employee.id),
+  ]);
+
   const monthlyTotal = activeSalary
     ? Number(activeSalary.basicSalary)
     : 0;
-
-  const now = new Date();
-  const [leaveBalance, payrollSettings] = await Promise.all([
-    getPaidLeaveBalance(employee.id, now.getFullYear(), now.getMonth() + 1, ''),
-    getPayrollSettings(),
-  ]);
   const lateGraceCount = Number(payrollSettings.late_allowed_grace_count ?? 5);
   const lateRuleText = payrollSettings.late_rule_mode === 'COUNT_ONLY'
     ? `Active (${lateGraceCount} Late Allowed, No Min Limit; ${lateGraceCount + 1}th+ = 0.5 Day LOP)`
     : `Active (${lateGraceCount} Grace @ ${(employee as any).lateThresholdMinutes ?? payrollSettings.late_threshold_minutes ?? 10}m; ${lateGraceCount + 1}th+ = 0.5 Day LOP)`;
-  const rawSkills = (employee as any).clinicalSkills ?? await getEmployeeClinicalSkills(employee.id);
   const clinicalSkills = parseClinicalSkills(rawSkills);
-
-  // Fetch documents directly via Prisma (avoid 'use server' action conflict in Server Components)
-  const documents = await prisma.employeeDocument.findMany({
-    where: { employeeId: employee.id },
-    orderBy: { uploadedAt: 'desc' },
-  });
 
   return (
     <div className="animate-fade-in">

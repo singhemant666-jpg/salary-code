@@ -38,30 +38,30 @@ export default async function SalarySlipsPage({
     }
   }
 
-  const rawSlips = await prisma.salarySlip.findMany({
-    where: { 
-      month, 
-      year,
-      employee: { status: 'ACTIVE' },
-    },
-    include: {
-      employee: { select: { employeeId: true, name: true, email: true, mobile: true, designation: true } },
-      payroll: { select: { netSalary: true, grossSalary: true, totalDeduction: true } },
-    },
-    orderBy: { employee: { name: 'asc' } },
-  });
-
-  let deliveryMap = new Map<string, any>();
-  try {
-    const rawDelivery: any[] = await prisma.$queryRaw`
+  const [rawSlips, rawDelivery] = await Promise.all([
+    prisma.salarySlip.findMany({
+      where: {
+        month,
+        year,
+        employee: { status: 'ACTIVE' },
+      },
+      include: {
+        employee: { select: { employeeId: true, name: true, email: true, mobile: true, designation: true } },
+        payroll: { select: { netSalary: true, grossSalary: true, totalDeduction: true } },
+      },
+      orderBy: { employee: { name: 'asc' } },
+    }),
+    prisma.$queryRaw<any[]>`
       SELECT id, emailSentAt, emailSentTo, emailSendCount, whatsappSentAt, whatsappSentTo, whatsappSendCount
       FROM salary_slips
       WHERE month = ${month} AND year = ${year}
-    `;
-    deliveryMap = new Map(rawDelivery.map(d => [d.id, d]));
-  } catch (e) {
-    console.warn('Could not query salary slip delivery data:', e);
-  }
+    `.catch((e) => {
+      console.warn('Could not query salary slip delivery data:', e);
+      return [] as any[];
+    }),
+  ]);
+
+  const deliveryMap = new Map(rawDelivery.map((d) => [d.id, d]));
 
   const formattedSlips = rawSlips.map(slip => {
     const delivery = deliveryMap.get(slip.id);

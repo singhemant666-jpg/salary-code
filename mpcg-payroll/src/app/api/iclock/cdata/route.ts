@@ -48,6 +48,14 @@ export async function POST(req: NextRequest) {
     // Lines are tab-separated or newline-separated:
     // Format: "174\t2026-08-17 09:15:00\t0\t1..."
     const lines = rawText.split(/\r?\n/).filter(line => line.trim().length > 0);
+    type ParsedLine = {
+      employee: typeof employees[0];
+      validDate: Date;
+      dateOnlyStr: string;
+      timeStr: string;
+      dateUtc: Date;
+    };
+    const parsedLines: ParsedLine[] = [];
 
     for (const line of lines) {
       const parts = line.split(/[\t\s]+/);
@@ -79,112 +87,137 @@ export async function POST(req: NextRequest) {
         validDate.getDate()
       ));
 
-      // 1. Create AttendanceRaw
-      await prisma.attendanceRaw.create({
-        data: {
-          employeeId: employee.id,
-          date: dateUtc,
-          time: timeStr,
-          punchType: 'IN',
-          source: 'API',
-        },
-      });
+      parsedLines.push({ employee, validDate, dateOnlyStr, timeStr, dateUtc });
+    }
 
-      // 2. Fetch or update AttendanceDaily
-      const existingDaily = await prisma.attendanceDaily.findUnique({
-        where: {
-          employeeId_date: {
-            employeeId: employee.id,
-            date: dateUtc,
+    if (parsedLines.length > 0) {
+      const targetEmpIds = Array.from(new Set(parsedLines.map((p) => p.employee.id)));
+      const dateTimes = parsedLines.map((p) => p.dateUtc.getTime());
+      const minDate = new Date(Math.min(...dateTimes));
+      const maxDate = new Date(Math.max(...dateTimes));
+
+      const [existingDailies] = await Promise.all([
+        prisma.attendanceDaily.findMany({
+          where: {
+            employeeId: { in: targetEmpIds },
+            date: { gte: minDate, lte: maxDate },
           },
-        },
-      });
+        }),
+        prisma.attendanceRaw.createMany({
+          data: parsedLines.map((p) => ({
+            employeeId: p.employee.id,
+            date: p.dateUtc,
+            time: p.timeStr,
+            punchType: 'IN' as const,
+            source: 'API',
+          })),
+        }),
+      ]);
 
-      let isNewLogin = false;
-      let isNewLogout = false;
-      let firstIn = existingDaily?.firstIn || null;
-      let lastOut = existingDaily?.lastOut || null;
+      const dailyMap = new Map<string, any>();
+      for (const d of existingDailies) {
+        dailyMap.set(`${d.employeeId}_${d.date.toISOString().split('T')[0]}`, d);
+      }
 
-      if (!firstIn) {
-        firstIn = timeStr;
-        isNewLogin = true;
-      } else {
-        const [h1, m1] = firstIn.split(':').map(Number);
-        const [h2, m2] = timeStr.split(':').map(Number);
-        const minsDiff = (h2 * 60 + m2) - (h1 * 60 + m1);
+      for (const p of parsedLines) {
+        const { employee, validDate, dateOnlyStr, timeStr, dateUtc } = p;
+        const dateKey = `${employee.id}_${dateUtc.toISOString().split('T')[0]}`;
+        const existingDaily = dailyMap.get(dateKey);
 
-        if (minsDiff >= 15) {
-          if (!lastOut || lastOut !== timeStr) {
-            lastOut = timeStr;
-            isNewLogout = true;
+        let isNewLogin = false;
+        let isNewLogout = false;
+        let firstIn = existingDaily?.firstIn || null;
+        let lastOut = existingDaily?.lastOut || null;
+
+        if (!firstIn) {
+          firstIn = timeStr;
+          isNewLogin = true;
+        } else {
+          const [h1, m1] = firstIn.split(':').map(Number);
+          const [h2, m2] = timeStr.split(':').map(Number);
+          const minsDiff = (h2 * 60 + m2) - (h1 * 60 + m1);
+
+          if (minsDiff >= 15) {
+            if (!lastOut || lastOut !== timeStr) {
+              lastOut = timeStr;
+              isNewLogout = true;
+            }
           }
         }
-      }
 
-      let workingHours = Number(existingDaily?.workingHours || 0);
-      if (firstIn && lastOut) {
-        const [h1, m1] = firstIn.split(':').map(Number);
-        const [h2, m2] = lastOut.split(':').map(Number);
-        const mins = (h2 * 60 + m2) - (h1 * 60 + m1);
-        if (mins > 0) {
-          workingHours = parseFloat((mins / 60).toFixed(2));
+        let workingHours = Number(existingDaily?.workingHours || 0);
+        if (firstIn && lastOut) {
+          const [h1, m1] = firstIn.split(':').map(Number);
+          const [h2, m2] = lastOut.split(':').map(Number);
+          const mins = (h2 * 60 + m2) - (h1 * 60 + m1);
+          if (mins > 0) {
+            workingHours = parseFloat((mins / 60).toFixed(2));
+          }
         }
-      }
 
-      const isPaidLeaveDay = existingDaily?.status === 'PAID_LEAVE';
-      const status = isPaidLeaveDay ? 'PAID_LEAVE' : 'PRESENT';
-      const finalWorkingHours = isPaidLeaveDay ? 0 : workingHours;
+        const isPaidLeaveDay = existingDaily?.status === 'PAID_LEAVE';
+        const status = isPaidLeaveDay ? 'PAID_LEAVE' : 'PRESENT';
+        const finalWorkingHours = isPaidLeaveDay ? 0 : workingHours;
 
-      await prisma.attendanceDaily.upsert({
-        where: {
-          employeeId_date: {
+        await prisma.attendanceDaily.upsert({
+          where: {
+            employeeId_date: {
+              employeeId: employee.id,
+              date: dateUtc,
+            },
+          },
+          update: {
+            firstIn,
+            lastOut,
+            workingHours: finalWorkingHours,
+            status: status as any,
+          },
+          create: {
             employeeId: employee.id,
             date: dateUtc,
+            firstIn,
+            lastOut,
+            workingHours: finalWorkingHours,
+            status: status as any,
           },
-        },
-        update: {
+        });
+
+        dailyMap.set(dateKey, {
+          ...existingDaily,
           firstIn,
           lastOut,
           workingHours: finalWorkingHours,
-          status: status as any,
-        },
-        create: {
-          employeeId: employee.id,
-          date: dateUtc,
-          firstIn,
-          lastOut,
-          workingHours: finalWorkingHours,
-          status: status as any,
-        },
-      });
+          status,
+        });
 
-      // 3. Send Instant WhatsApp Alert (ONLY for live punches < 15 mins old)
-      const nowMs = Date.now();
-      const minsAgo = !isNaN(validDate.getTime()) ? (nowMs - validDate.getTime()) / (1000 * 60) : 0;
-      const isLivePunch = minsAgo >= -5 && minsAgo <= 15;
+        // Send Instant WhatsApp Alert (ONLY for live punches < 15 mins old)
+        const nowMs = Date.now();
+        const minsAgo = !isNaN(validDate.getTime()) ? (nowMs - validDate.getTime()) / (1000 * 60) : 0;
+        const isLivePunch = minsAgo >= -5 && minsAgo <= 15;
 
-      if (employee.mobile && isLivePunch) {
-        if (isNewLogin && firstIn) {
-          sendAttendanceWhatsAppNotification({
-            employeeName: employee.name,
-            mobile: employee.mobile,
-            type: 'LOGIN',
-            dateStr: dateOnlyStr,
-            timeStr: firstIn,
-          }).catch(err => console.error('Realtime RS70 WhatsApp Login error:', err));
-        } else if (isNewLogout && lastOut) {
-          sendAttendanceWhatsAppNotification({
-            employeeName: employee.name,
-            mobile: employee.mobile,
-            type: 'LOGOUT',
-            dateStr: dateOnlyStr,
-            timeStr: lastOut,
-            workingHours,
-            loginTime: firstIn,
-            shiftStartTime: employee.shiftStartTime || undefined,
-            shiftEndTime: employee.shiftEndTime || undefined,
-            standardWorkingHours: Number(employee.standardWorkingHours || 9),
-          }).catch(err => console.error('Realtime RS70 WhatsApp Logout error:', err));
+        if (employee.mobile && isLivePunch) {
+          if (isNewLogin && firstIn) {
+            sendAttendanceWhatsAppNotification({
+              employeeName: employee.name,
+              mobile: employee.mobile,
+              type: 'LOGIN',
+              dateStr: dateOnlyStr,
+              timeStr: firstIn,
+            }).catch(err => console.error('Realtime RS70 WhatsApp Login error:', err));
+          } else if (isNewLogout && lastOut) {
+            sendAttendanceWhatsAppNotification({
+              employeeName: employee.name,
+              mobile: employee.mobile,
+              type: 'LOGOUT',
+              dateStr: dateOnlyStr,
+              timeStr: lastOut,
+              workingHours,
+              loginTime: firstIn,
+              shiftStartTime: employee.shiftStartTime || undefined,
+              shiftEndTime: employee.shiftEndTime || undefined,
+              standardWorkingHours: Number(employee.standardWorkingHours || 9),
+            }).catch(err => console.error('Realtime RS70 WhatsApp Logout error:', err));
+          }
         }
       }
     }

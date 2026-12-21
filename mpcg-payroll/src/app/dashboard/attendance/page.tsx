@@ -35,17 +35,22 @@ export default async function AttendancePage({
   const employeeId = params.employeeId || undefined;
   const search = params.search || undefined;
 
-  const attendance = await getDailyAttendance({
-    ...(date ? { date } : (month && year ? { month, year } : {})),
-    ...(employeeId ? { employeeId } : {}),
-    ...(search ? { search } : {}),
-  });
-
-  const employees = await prisma.employee.findMany({
-    where: { status: 'ACTIVE' },
-    select: { id: true, name: true, employeeId: true, status: true },
-    orderBy: { name: 'asc' },
-  });
+  // Batch 1: Core independent queries in parallel (also fetches lateThresholdMinutes once — eliminates 3rd employees scan!)
+  const [attendance, employees, sandwichEmployeeIds, payrollSettings, salaryOtFlagsMap] = await Promise.all([
+    getDailyAttendance({
+      ...(date ? { date } : (month && year ? { month, year } : {})),
+      ...(employeeId ? { employeeId } : {}),
+      ...(search ? { search } : {}),
+    }),
+    prisma.employee.findMany({
+      where: { status: 'ACTIVE' },
+      select: { id: true, name: true, employeeId: true, status: true, lateThresholdMinutes: true },
+      orderBy: { name: 'asc' },
+    }),
+    getSandwichRuleEmployeeIds(),
+    getPayrollSettings(),
+    getActiveSalaryOtFlagsMap(),
+  ]);
 
   let initialSelectedEmployee: { id: string; name: string; employeeId: string } | null = null;
   if (employeeId) {
@@ -98,79 +103,6 @@ export default async function AttendancePage({
     empDateStatusMap.get(empId)!.set(dateStr, (rec as any).status);
   }
 
-  // Also fetch adjacent boundary records (+/- 10 days) so month-edge off blocks and single-day filters have context
-  if (attendance.length > 0) {
-    try {
-      const dates = attendance.map((a: any) => new Date(a.date).getTime());
-      const minTime = Math.min(...dates);
-      const maxTime = Math.max(...dates);
-      const boundaryStart = new Date(minTime - 10 * 86400000);
-      const boundaryEnd = new Date(maxTime + 10 * 86400000);
-
-      const boundaryRecords = await prisma.attendanceDaily.findMany({
-        where: {
-          date: { gte: boundaryStart, lte: boundaryEnd },
-          ...(employeeId ? { employeeId } : { employee: { status: 'ACTIVE' } }),
-        },
-        select: { employeeId: true, date: true, status: true },
-      });
-
-      for (const rec of boundaryRecords) {
-        const empId = rec.employeeId;
-        const dateStr = rec.date.toISOString().split('T')[0];
-        if (!empDateStatusMap.has(empId)) empDateStatusMap.set(empId, new Map());
-        if (!empDateStatusMap.get(empId)!.has(dateStr)) {
-          empDateStatusMap.get(empId)!.set(dateStr, rec.status);
-        }
-      }
-    } catch (bErr) {
-      console.warn('Could not fetch boundary records for attendance page sandwich check:', bErr);
-    }
-  }
-
-  // Build a Set of record IDs that are sandwiched weekly-offs (holidays are always paid holidays)
-  const sandwichEmployeeIds = await getSandwichRuleEmployeeIds();
-  const sandwichedRecordIds = new Set<string>();
-  for (const rec of attendance) {
-    if ((rec as any).status !== 'WEEKLY_OFF') continue;
-    const empId = (rec as any).employeeId as string;
-    // Check if sandwich rule is enabled for this employee's profile
-    if (!sandwichEmployeeIds.has(empId)) continue;
-    const empMap = empDateStatusMap.get(empId);
-    const date = new Date((rec as any).date);
-
-    // Scan backward skipping consecutive OFF_STATUSES (WEEKLY_OFF or HOLIDAY)
-    let prevDate = new Date(date);
-    let prevStatus: string | undefined;
-    while (true) {
-      prevDate.setUTCDate(prevDate.getUTCDate() - 1);
-      const prevKey = prevDate.toISOString().split('T')[0];
-      prevStatus = empMap?.get(prevKey);
-      if (!prevStatus || !OFF_STATUSES.has(prevStatus)) {
-        break;
-      }
-    }
-
-    // Scan forward skipping consecutive OFF_STATUSES (WEEKLY_OFF or HOLIDAY)
-    let nextDate = new Date(date);
-    let nextStatus: string | undefined;
-    while (true) {
-      nextDate.setUTCDate(nextDate.getUTCDate() + 1);
-      const nextKey = nextDate.toISOString().split('T')[0];
-      nextStatus = empMap?.get(nextKey);
-      if (!nextStatus || !OFF_STATUSES.has(nextStatus)) {
-        break;
-      }
-    }
-
-    // If both the preceding working day and the succeeding working day are unapproved leaves
-    if (prevStatus && nextStatus && SANDWICH_LEAVE_STATUSES.has(prevStatus) && SANDWICH_LEAVE_STATUSES.has(nextStatus)) {
-      sandwichedRecordIds.add((rec as any).id);
-    }
-  }
-
-  const sandwichedCount = sandwichedRecordIds.size;
-
   const activeMonth = month || (attendance.length > 0 ? attendance[0].date.getUTCMonth() + 1 : currentMonth);
   const activeYear = year || (attendance.length > 0 ? attendance[0].date.getUTCFullYear() : currentYear);
 
@@ -185,30 +117,138 @@ export default async function AttendancePage({
   if (search) currentParams.set('search', search);
   const currentAttendanceUrl = `/dashboard/attendance?${currentParams.toString()}`;
 
-  // Fetch shift overrides for active month/date range
   const filterStartDate = new Date(Date.UTC(activeYear, activeMonth - 1, 1, 0, 0, 0));
   const filterEndDate = new Date(Date.UTC(activeYear, activeMonth, 0, 23, 59, 59));
 
-  let rawOverrides: any[] = [];
-  try {
-    if ((prisma as any).shiftOverride?.findMany) {
-      rawOverrides = await (prisma as any).shiftOverride.findMany({
-        where: {
-          fromDate: { lte: filterEndDate },
-          toDate: { gte: filterStartDate },
+  const hasSandwichCandidates =
+    attendance.length > 0 &&
+    sandwichEmployeeIds.size > 0 &&
+    attendance.some((a: any) => a.status === 'WEEKLY_OFF' && sandwichEmployeeIds.has(a.employeeId));
+
+  const datesForBoundary = hasSandwichCandidates ? attendance.map((a: any) => new Date(a.date).getTime()) : [];
+  const boundaryStart = hasSandwichCandidates ? new Date(Math.min(...datesForBoundary) - 10 * 86400000) : null;
+  const boundaryEnd = hasSandwichCandidates ? new Date(Math.max(...datesForBoundary) + 10 * 86400000) : null;
+
+  const LATE_ELIGIBLE_STATUSES = new Set(['PRESENT', 'WORK_FROM_HOME', 'ON_DUTY', 'HALF_DAY', 'MISSING_PUNCH']);
+
+  // Batch 2: All period-scoped queries in parallel (skips boundary scan & duplicate monthLateRecords when not needed!)
+  const [boundaryRecords, rawOverrides, waiveRows, approvedLeaveCount, fetchedMonthLateRecords] = await Promise.all([
+    hasSandwichCandidates && boundaryStart && boundaryEnd
+      ? prisma.attendanceDaily.findMany({
+          where: {
+            date: { gte: boundaryStart, lte: boundaryEnd },
+            ...(employeeId ? { employeeId } : { employee: { status: 'ACTIVE' } }),
+          },
+          select: { employeeId: true, date: true, status: true },
+        }).catch((bErr) => {
+          console.warn('Could not fetch boundary records for attendance page sandwich check:', bErr);
+          return [];
+        })
+      : Promise.resolve([]),
+    (async () => {
+      try {
+        if ((prisma as any).shiftOverride?.findMany) {
+          return await (prisma as any).shiftOverride.findMany({
+            where: {
+              fromDate: { lte: filterEndDate },
+              toDate: { gte: filterStartDate },
+            },
+          });
         }
-      });
-    } else {
-      rawOverrides = await prisma.$queryRaw`
-        SELECT * FROM shift_overrides
-        WHERE fromDate <= ${filterEndDate} AND toDate >= ${filterStartDate}
-      `;
+        return await prisma.$queryRaw<any[]>`
+          SELECT * FROM shift_overrides
+          WHERE fromDate <= ${filterEndDate} AND toDate >= ${filterStartDate}
+        `;
+      } catch {
+        try {
+          return await prisma.$queryRaw<any[]>`SELECT * FROM shift_overrides`;
+        } catch {
+          return [] as any[];
+        }
+      }
+    })(),
+    prisma.$queryRaw<Array<{ employeeId: string }>>`
+      SELECT employeeId FROM monthly_payroll
+      WHERE month = ${activeMonth} AND year = ${activeYear} AND waiveLatePenaltyDeduction = 1
+    `.catch(() => [] as Array<{ employeeId: string }>),
+    prisma.leave.count({
+      where: {
+        status: 'APPROVED',
+        fromDate: { lte: filterEndDate },
+        toDate: { gte: filterStartDate },
+        ...(employeeId ? { employeeId } : {}),
+      },
+    }).catch(() => 0),
+    date
+      ? prisma.attendanceDaily.findMany({
+          where: {
+            date: { gte: filterStartDate, lte: filterEndDate },
+            lateMinutes: { gt: 0 },
+            status: { in: ['PRESENT', 'WORK_FROM_HOME', 'ON_DUTY', 'HALF_DAY', 'MISSING_PUNCH'] },
+            ...(employeeId ? { employeeId } : { employee: { status: 'ACTIVE' } }),
+          },
+          select: {
+            id: true,
+            employeeId: true,
+            date: true,
+            firstIn: true,
+            lateMinutes: true,
+            remarks: true,
+          },
+          orderBy: { date: 'asc' },
+        }).catch((err) => {
+          console.warn('Could not query monthLateRecords for attendance late tracking:', err);
+          return [];
+        })
+      : Promise.resolve(null),
+  ]);
+
+  for (const rec of boundaryRecords) {
+    const empId = rec.employeeId;
+    const dateStr = rec.date.toISOString().split('T')[0];
+    if (!empDateStatusMap.has(empId)) empDateStatusMap.set(empId, new Map());
+    if (!empDateStatusMap.get(empId)!.has(dateStr)) {
+      empDateStatusMap.get(empId)!.set(dateStr, rec.status);
     }
-  } catch (e) {
-    try {
-      rawOverrides = await prisma.$queryRaw`SELECT * FROM shift_overrides`;
-    } catch (err) { }
   }
+
+  // Build a Set of record IDs that are sandwiched weekly-offs (holidays are always paid holidays)
+  const sandwichedRecordIds = new Set<string>();
+  for (const rec of attendance) {
+    if ((rec as any).status !== 'WEEKLY_OFF') continue;
+    const empId = (rec as any).employeeId as string;
+    if (!sandwichEmployeeIds.has(empId)) continue;
+    const empMap = empDateStatusMap.get(empId);
+    const recDate = new Date((rec as any).date);
+
+    let prevDate = new Date(recDate);
+    let prevStatus: string | undefined;
+    while (true) {
+      prevDate.setUTCDate(prevDate.getUTCDate() - 1);
+      const prevKey = prevDate.toISOString().split('T')[0];
+      prevStatus = empMap?.get(prevKey);
+      if (!prevStatus || !OFF_STATUSES.has(prevStatus)) {
+        break;
+      }
+    }
+
+    let nextDate = new Date(recDate);
+    let nextStatus: string | undefined;
+    while (true) {
+      nextDate.setUTCDate(nextDate.getUTCDate() + 1);
+      const nextKey = nextDate.toISOString().split('T')[0];
+      nextStatus = empMap?.get(nextKey);
+      if (!nextStatus || !OFF_STATUSES.has(nextStatus)) {
+        break;
+      }
+    }
+
+    if (prevStatus && nextStatus && SANDWICH_LEAVE_STATUSES.has(prevStatus) && SANDWICH_LEAVE_STATUSES.has(nextStatus)) {
+      sandwichedRecordIds.add((rec as any).id);
+    }
+  }
+
+  const sandwichedCount = sandwichedRecordIds.size;
 
   // Build shiftOverrideMap: key = employeeId_dateStr -> override object
   const shiftOverrideMap = new Map<string, { shiftStartTime: string; shiftEndTime: string; reason?: string }>();
@@ -229,62 +269,19 @@ export default async function AttendancePage({
     }
   }
 
-  // Fetch approved leaves from Leave Management for the active period
-  // Check if monthly payroll has waived late coming deductions for any employees in this active period
-  const waivedLateEmpIds = new Set<string>();
-  try {
-    const waiveRows: Array<{ employeeId: string }> = await prisma.$queryRaw`
-      SELECT employeeId FROM monthly_payroll
-      WHERE month = ${activeMonth} AND year = ${activeYear} AND waiveLatePenaltyDeduction = 1
-    `;
-    for (const r of waiveRows) {
-      waivedLateEmpIds.add(r.employeeId);
-    }
-  } catch {}
+  const waivedLateEmpIds = new Set<string>(waiveRows.map((r) => r.employeeId));
 
-  let approvedLeaveCount = 0;
-  try {
-    approvedLeaveCount = await prisma.leave.count({
-      where: {
-        status: 'APPROVED',
-        fromDate: { lte: filterEndDate },
-        toDate: { gte: filterStartDate },
-        ...(employeeId ? { employeeId } : {}),
-      },
-    });
-  } catch (err) { }
-
-  // Two-stage Late Policy Precomputation:
-  // 1. Initial stage: up to late_allowed_grace_count (5) late arrivals allowed with 10m grace threshold.
-  // 2. Post-grace stage: once 5 grace days are used, allowed grace drops to 5 minutes!
-  // Any arrival >5m (such as 8m) is marked LATE.
-  const payrollSettings = await getPayrollSettings();
+  // Two-stage Late Policy Precomputation (reuses full-month attendance when no single-date filter is set!)
   const defaultLateThreshold = Number(payrollSettings.late_threshold_minutes ?? 10);
   const lateGraceLimit = Number(payrollSettings.late_allowed_grace_count ?? 5);
   const lateRuleMode: LateRuleMode = payrollSettings.late_rule_mode === 'COUNT_ONLY' ? 'COUNT_ONLY' : 'WITH_THRESHOLD';
 
-  let monthLateRecords: Array<{ id: string; employeeId: string; date: Date; lateMinutes: number; remarks: string | null }> = [];
-  try {
-    monthLateRecords = await prisma.attendanceDaily.findMany({
-      where: {
-        date: { gte: filterStartDate, lte: filterEndDate },
-        lateMinutes: { gt: 0 },
-        status: { in: ['PRESENT', 'WORK_FROM_HOME', 'ON_DUTY', 'HALF_DAY', 'MISSING_PUNCH'] },
-        ...(employeeId ? { employeeId } : { employee: { status: 'ACTIVE' } }),
-      },
-      select: {
-        id: true,
-        employeeId: true,
-        date: true,
-        firstIn: true,
-        lateMinutes: true,
-        remarks: true,
-      },
-      orderBy: { date: 'asc' },
-    });
-  } catch (err) {
-    console.warn('Could not query monthLateRecords for attendance late tracking:', err);
-  }
+  const monthLateRecords: Array<{ id: string; employeeId: string; date: Date; firstIn: string | null; lateMinutes: number; remarks: string | null }> =
+    fetchedMonthLateRecords !== null
+      ? fetchedMonthLateRecords
+      : attendance.filter((rec: any) =>
+          Number(rec.lateMinutes || 0) > 0 && LATE_ELIGIBLE_STATUSES.has(rec.status)
+        ) as any;
 
   const lateRecordsByEmp = new Map<string, typeof monthLateRecords>();
   for (const rec of monthLateRecords) {
@@ -294,14 +291,9 @@ export default async function AttendancePage({
   }
 
   const empThresholdMap = new Map<string, number>();
-  try {
-    const empThresholdRows = await prisma.employee.findMany({
-      select: { id: true, lateThresholdMinutes: true },
-    });
-    for (const er of empThresholdRows) {
-      empThresholdMap.set(er.id, er.lateThresholdMinutes ?? defaultLateThreshold);
-    }
-  } catch (err) {}
+  for (const er of employees) {
+    empThresholdMap.set(er.id, er.lateThresholdMinutes ?? defaultLateThreshold);
+  }
 
   interface RecordLateInfo {
     isLate: boolean;
@@ -387,8 +379,6 @@ export default async function AttendancePage({
 
   // Total Combined Working Minutes
   const totalWorkingMinutes = totalFullWorkingMinutes + totalHalfDayMinutes;
-
-  const salaryOtFlagsMap = await getActiveSalaryOtFlagsMap();
 
   const resolveRecordOtContext = (rec: any) => {
     const empDbId = rec.employeeId || rec.employee?.id;

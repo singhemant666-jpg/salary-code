@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { isS3Configured, getFileBufferFromS3 } from '@/lib/s3';
-import fs from 'fs';
+import fs from 'fs/promises';
 import path from 'path';
 
 export async function GET(
@@ -17,8 +17,16 @@ export async function GET(
 
   const { docId } = await params;
 
-  // Fetch doc from DB
-  const doc = await prisma.employeeDocument.findUnique({ where: { id: docId } });
+  // Fetch doc metadata from DB
+  const doc = await prisma.employeeDocument.findUnique({
+    where: { id: docId },
+    select: {
+      employeeId: true,
+      filePath: true,
+      fileName: true,
+      mimeType: true,
+    },
+  });
   if (!doc) {
     return new NextResponse('Not found', { status: 404 });
   }
@@ -39,23 +47,20 @@ export async function GET(
     }
   }
 
-  // 2. Fallback to local disk (for documents uploaded before S3 migration or during local dev)
+  // 2. Fallback to local disk using async I/O (never blocks Node.js event loop)
   if (!fileBuffer) {
-    const uploadsRoot = path.join(process.cwd(), 'employee-documents');
+    const uploadsRoot = path.resolve(process.cwd(), 'employee-documents');
     const baseFileName = path.basename(doc.filePath.replace(/\\/g, '/'));
-    const normalizedCandidate = path.join(uploadsRoot, doc.employeeId, baseFileName);
-    const targetPath = fs.existsSync(normalizedCandidate)
-      ? normalizedCandidate
-      : (fs.existsSync(doc.filePath) ? doc.filePath : null);
+    const normalizedCandidate = path.resolve(uploadsRoot, doc.employeeId, baseFileName);
+    const candidates = [normalizedCandidate, path.resolve(doc.filePath)];
 
-    if (targetPath) {
-      const resolvedPath = path.resolve(targetPath);
-      if (resolvedPath.startsWith(uploadsRoot) || resolvedPath.startsWith(process.cwd())) {
-        try {
-          fileBuffer = fs.readFileSync(resolvedPath);
-        } catch {
-          fileBuffer = null;
-        }
+    for (const candidate of candidates) {
+      if (!candidate.startsWith(uploadsRoot) && !candidate.startsWith(process.cwd())) continue;
+      try {
+        fileBuffer = await fs.readFile(/*turbopackIgnore: true*/ candidate);
+        break;
+      } catch {
+        // Try next candidate
       }
     }
   }
@@ -76,7 +81,7 @@ export async function GET(
       'Content-Type': doc.mimeType,
       'Content-Disposition': disposition,
       'Content-Length': String(fileBuffer.length),
-      'Cache-Control': 'private, no-cache',
+      'Cache-Control': 'private, max-age=60',
     },
   });
 }

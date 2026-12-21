@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { getCachedPayrollSetting } from '@/lib/settings-cache';
 import { sendAttendanceWhatsAppNotification } from '@/lib/whatsapp';
 
 /**
@@ -53,13 +54,11 @@ function extractBiometricIdFromItem(item: any): string {
 
 export async function POST(req: NextRequest) {
   try {
-    // 1. Verify API Key security (Optional x-api-key header check)
+    // 1. Verify API Key security (Optional x-api-key header check — cached 15s)
     const apiKey = req.headers.get('x-api-key');
-    const secretSetting = await prisma.payrollSetting.findUnique({
-      where: { key: 'biometric_api_secret' },
-    });
-    if (secretSetting && secretSetting.value && secretSetting.value.trim() !== '') {
-      if (apiKey !== secretSetting.value.trim()) {
+    const secretValue = await getCachedPayrollSetting('biometric_api_secret');
+    if (secretValue && secretValue.trim() !== '') {
+      if (apiKey !== secretValue.trim()) {
         return NextResponse.json({ error: 'Unauthorized: Invalid x-api-key' }, { status: 401 });
       }
     }
@@ -145,12 +144,23 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // Pre-parse all valid punches in the batch so we can batch-load AttendanceDaily & ShiftOverride once
+    type ParsedPunch = {
+      bioId: string;
+      employee: typeof employees[0];
+      punchDate: Date;
+      dateUtc: Date;
+      timeStr: string;
+      punchType: 'IN' | 'OUT';
+    };
+    const parsedPunches: ParsedPunch[] = [];
+
     for (const item of rawItems) {
       // Log all keys for debugging Realtime Software payload structure
       console.log('Punch item keys:', Object.keys(item), 'Values:', JSON.stringify(item));
-      
+
       let bioId = extractBiometricIdFromItem(item);
-      
+
       // Last resort: if no biometric ID found, try the first numeric-looking value
       if (!bioId) {
         for (const [key, value] of Object.entries(item)) {
@@ -162,7 +172,7 @@ export async function POST(req: NextRequest) {
           }
         }
       }
-      
+
       if (!bioId) {
         results.push({ biometricId: 'UNKNOWN', status: 'SKIPPED', whatsappSent: false, message: `Missing biometric ID. Received keys: ${Object.keys(item).join(', ')}` });
         continue;
@@ -178,7 +188,7 @@ export async function POST(req: NextRequest) {
 
       // Parse timestamp from all possible biometric software fields (Realtime, ZKTeco, Essl, etc.)
       let punchDate: Date = new Date();
-      let timeStr: string = '';
+      let timeStr = '';
 
       const rawDateTime = item.LogDateTime || item.logDateTime || item.log_date_time || item.timestamp || item.dateTime || item.datetime;
       const rawDate = item.LogDate || item.logDate || item.log_date || item.date;
@@ -213,197 +223,220 @@ export async function POST(req: NextRequest) {
         punchDate.getDate()
       ));
 
-      // Determine punch type (IN / OUT)
       let punchType: 'IN' | 'OUT' = 'IN';
       if (item.punchType === 'OUT' || item.type === 'OUT' || item.state === '1') punchType = 'OUT';
 
-      // 1. Save to AttendanceRaw
-      await prisma.attendanceRaw.create({
-        data: {
-          employeeId: employee.id,
-          date: dateUtc,
-          time: timeStr,
-          punchType,
-          source: 'API',
-        },
-      });
+      parsedPunches.push({ bioId, employee, punchDate, dateUtc, timeStr, punchType });
+    }
 
-      // 2. Fetch or initialize today's AttendanceDaily
-      const existingDaily = await prisma.attendanceDaily.findUnique({
-        where: {
-          employeeId_date: {
-            employeeId: employee.id,
-            date: dateUtc,
+    if (parsedPunches.length > 0) {
+      const targetEmpIds = Array.from(new Set(parsedPunches.map((p) => p.employee.id)));
+      const dateTimes = parsedPunches.map((p) => p.dateUtc.getTime());
+      const minDate = new Date(Math.min(...dateTimes));
+      const maxDate = new Date(Math.max(...dateTimes));
+
+      const [existingDailies, overrides] = await Promise.all([
+        prisma.attendanceDaily.findMany({
+          where: {
+            employeeId: { in: targetEmpIds },
+            date: { gte: minDate, lte: maxDate },
           },
-        },
-      });
-
-      let isNewLogin = false;
-      let isNewLogout = false;
-      let firstIn = existingDaily?.firstIn || null;
-      let lastOut = existingDaily?.lastOut || null;
-
-      if (!firstIn) {
-        firstIn = timeStr;
-        isNewLogin = true;
-      } else {
-        // Calculate difference in minutes between firstIn and this punch
-        const [h1, m1] = firstIn.split(':').map(Number);
-        const [h2, m2] = timeStr.split(':').map(Number);
-        const minsDiff = (h2 * 60 + m2) - (h1 * 60 + m1);
-
-        // Only register as a LOGOUT if at least 15 minutes have passed since firstIn (prevents morning double-punch issues)
-        if (minsDiff >= 15) {
-          if (!lastOut || lastOut !== timeStr) {
-            lastOut = timeStr;
-            isNewLogout = true;
-          }
-        }
-      }
-
-      // Calculate working hours if both firstIn and lastOut are present
-      let workingHours = Number(existingDaily?.workingHours || 0);
-      if (firstIn && lastOut) {
-        const [h1, m1] = firstIn.split(':').map(Number);
-        const [h2, m2] = lastOut.split(':').map(Number);
-        const mins = (h2 * 60 + m2) - (h1 * 60 + m1);
-        if (mins > 0) {
-          workingHours = parseFloat((mins / 60).toFixed(2));
-        }
-      }
-
-      // Calculate late minutes if firstIn is set
-      let lateMinutes = 0;
-      let empShift = employee.shiftStartTime || '09:00';
-
-      if (firstIn) {
-        try {
-          const dateStr = punchDate.toISOString().split('T')[0];
-          const todayDate = new Date(`${dateStr}T00:00:00.000Z`);
-          let override: any = null;
+        }),
+        prisma.shiftOverride.findMany({
+          where: {
+            employeeId: { in: targetEmpIds },
+            fromDate: { lte: new Date(maxDate.getTime() + 86400000) },
+            toDate: { gte: new Date(minDate.getTime() - 86400000) },
+          },
+        }).catch(async () => {
           try {
-            override = await (prisma as any).shiftOverride.findFirst({
-              where: {
-                employeeId: employee.id,
-                fromDate: { lte: todayDate },
-                toDate: { gte: todayDate },
-              }
-            });
-          } catch (e) {
-            const raw: any[] = await prisma.$queryRaw`
-              SELECT * FROM shift_overrides
-              WHERE employeeId = ${employee.id} AND fromDate <= ${todayDate} AND toDate >= ${todayDate}
-              LIMIT 1
-            `;
-            override = raw[0];
+            return await prisma.$queryRaw<any[]>`SELECT employeeId, fromDate, toDate, shiftStartTime FROM shift_overrides`;
+          } catch {
+            return [] as any[];
           }
-          if (override && override.shiftStartTime) {
-            empShift = override.shiftStartTime;
-          }
-        } catch (overrideErr) {}
+        }),
+        prisma.attendanceRaw.createMany({
+          data: parsedPunches.map((p) => ({
+            employeeId: p.employee.id,
+            date: p.dateUtc,
+            time: p.timeStr,
+            punchType: p.punchType,
+            source: 'API',
+          })),
+        }),
+      ]);
 
-        const [sh, sm] = empShift.split(':').map(Number);
-        const shiftMins = (sh || 9) * 60 + (sm || 0);
-
-        const match = firstIn.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?/i);
-        if (match) {
-          let h = parseInt(match[1], 10);
-          const m = parseInt(match[2], 10);
-          const ampm = match[4]?.toUpperCase();
-          if (ampm === 'PM' && h < 12) h += 12;
-          if (ampm === 'AM' && h === 12) h = 0;
-
-          const punchMins = h * 60 + m;
-          if (punchMins > shiftMins) {
-            lateMinutes = punchMins - shiftMins;
-          }
-        }
+      const dailyMap = new Map<string, any>();
+      for (const d of existingDailies) {
+        dailyMap.set(`${d.employeeId}_${d.date.toISOString().split('T')[0]}`, d);
       }
 
-      const isPaidLeaveDay = existingDaily?.status === 'PAID_LEAVE';
-      const status = isPaidLeaveDay ? 'PAID_LEAVE' : (firstIn ? 'PRESENT' : 'ABSENT');
-      const finalWorkingHours = isPaidLeaveDay ? 0 : workingHours;
-      const finalLateMinutes = isPaidLeaveDay ? 0 : lateMinutes;
-
-      await prisma.attendanceDaily.upsert({
-        where: {
-          employeeId_date: {
-            employeeId: employee.id,
-            date: dateUtc,
-          },
-        },
-        update: {
-          firstIn,
-          lastOut,
-          workingHours: finalWorkingHours,
-          lateMinutes: finalLateMinutes,
-          status: status as any,
-        },
-        create: {
-          employeeId: employee.id,
-          date: dateUtc,
-          firstIn,
-          lastOut,
-          workingHours: finalWorkingHours,
-          lateMinutes: finalLateMinutes,
-          status: status as any,
-        },
-      });
-
-      // Format date and time for approved Gupshup WhatsApp templates (DD/MM/YYYY and hh:mm AM/PM)
-      const dateFormatted = `${String(punchDate.getDate()).padStart(2, '0')}/${String(punchDate.getMonth() + 1).padStart(2, '0')}/${punchDate.getFullYear()}`;
-      
-      const formatTime12 = (tStr: string) => {
-        if (!tStr) return tStr;
-        const [hStr, mStr] = tStr.split(':');
-        if (!hStr || !mStr) return tStr;
-        let h = parseInt(hStr, 10);
-        const ampm = h >= 12 ? 'PM' : 'AM';
-        h = h % 12 || 12;
-        return `${String(h).padStart(2, '0')}:${mStr} ${ampm}`;
+      const findShiftOverride = (empId: string, dateIso: string): string | null => {
+        const targetMs = new Date(`${dateIso}T00:00:00.000Z`).getTime();
+        for (const ov of overrides) {
+          if (ov.employeeId !== empId) continue;
+          const fromMs = new Date(ov.fromDate).getTime();
+          const toMs = new Date(ov.toDate).getTime();
+          if (fromMs <= targetMs && toMs >= targetMs && ov.shiftStartTime) {
+            return ov.shiftStartTime;
+          }
+        }
+        return null;
       };
 
-      // 3. TRIGGER INSTANT REAL-TIME WHATSAPP NOTIFICATION ONLY FOR LIVE PUNCHES (< 15 mins old)
-      let whatsappSent = false;
-      const nowMs = Date.now();
-      const minsAgo = !isNaN(punchDate.getTime()) ? (nowMs - punchDate.getTime()) / (1000 * 60) : 0;
-      const isLivePunch = minsAgo >= -5 && minsAgo <= 15;
+      for (const p of parsedPunches) {
+        const { bioId, employee, punchDate, dateUtc, timeStr } = p;
+        const dateKey = `${employee.id}_${dateUtc.toISOString().split('T')[0]}`;
+        const existingDaily = dailyMap.get(dateKey);
 
-      if (employee.mobile && isLivePunch) {
-        if (isNewLogin && firstIn) {
-          const alertRes = await sendAttendanceWhatsAppNotification({
-            employeeName: employee.name,
-            mobile: employee.mobile,
-            type: 'LOGIN',
-            dateStr: dateFormatted,
-            timeStr: formatTime12(firstIn),
-            lateMinutes,
-            shiftStartTime: employee.shiftStartTime || undefined,
-          });
-          whatsappSent = alertRes.success;
-        } else if (isNewLogout && lastOut) {
-          const alertRes = await sendAttendanceWhatsAppNotification({
-            employeeName: employee.name,
-            mobile: employee.mobile,
-            type: 'LOGOUT',
-            dateStr: dateFormatted,
-            timeStr: formatTime12(lastOut),
-            workingHours,
-            loginTime: firstIn,
-            shiftStartTime: employee.shiftStartTime || undefined,
-            shiftEndTime: employee.shiftEndTime || undefined,
-            standardWorkingHours: Number(employee.standardWorkingHours || 9),
-          });
-          whatsappSent = alertRes.success;
+        let isNewLogin = false;
+        let isNewLogout = false;
+        let firstIn = existingDaily?.firstIn || null;
+        let lastOut = existingDaily?.lastOut || null;
+
+        if (!firstIn) {
+          firstIn = timeStr;
+          isNewLogin = true;
+        } else {
+          const [h1, m1] = firstIn.split(':').map(Number);
+          const [h2, m2] = timeStr.split(':').map(Number);
+          const minsDiff = (h2 * 60 + m2) - (h1 * 60 + m1);
+
+          if (minsDiff >= 15) {
+            if (!lastOut || lastOut !== timeStr) {
+              lastOut = timeStr;
+              isNewLogout = true;
+            }
+          }
         }
-      }
 
-      results.push({
-        biometricId: bioId,
-        status: 'SUCCESS',
-        whatsappSent,
-        message: `Punch recorded for ${employee.name} (${timeStr}). WhatsApp ${whatsappSent ? 'sent' : 'skipped/disabled'}.`,
-      });
+        let workingHours = Number(existingDaily?.workingHours || 0);
+        if (firstIn && lastOut) {
+          const [h1, m1] = firstIn.split(':').map(Number);
+          const [h2, m2] = lastOut.split(':').map(Number);
+          const mins = (h2 * 60 + m2) - (h1 * 60 + m1);
+          if (mins > 0) {
+            workingHours = parseFloat((mins / 60).toFixed(2));
+          }
+        }
+
+        let lateMinutes = 0;
+        let empShift = employee.shiftStartTime || '09:00';
+
+        if (firstIn) {
+          const ovShift = findShiftOverride(employee.id, punchDate.toISOString().split('T')[0]);
+          if (ovShift) empShift = ovShift;
+
+          const [sh, sm] = empShift.split(':').map(Number);
+          const shiftMins = (sh || 9) * 60 + (sm || 0);
+
+          const match = firstIn.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?/i);
+          if (match) {
+            let h = parseInt(match[1], 10);
+            const m = parseInt(match[2], 10);
+            const ampm = match[4]?.toUpperCase();
+            if (ampm === 'PM' && h < 12) h += 12;
+            if (ampm === 'AM' && h === 12) h = 0;
+
+            const punchMins = h * 60 + m;
+            if (punchMins > shiftMins) {
+              lateMinutes = punchMins - shiftMins;
+            }
+          }
+        }
+
+        const isPaidLeaveDay = existingDaily?.status === 'PAID_LEAVE';
+        const status = isPaidLeaveDay ? 'PAID_LEAVE' : (firstIn ? 'PRESENT' : 'ABSENT');
+        const finalWorkingHours = isPaidLeaveDay ? 0 : workingHours;
+        const finalLateMinutes = isPaidLeaveDay ? 0 : lateMinutes;
+
+        await prisma.attendanceDaily.upsert({
+          where: {
+            employeeId_date: {
+              employeeId: employee.id,
+              date: dateUtc,
+            },
+          },
+          update: {
+            firstIn,
+            lastOut,
+            workingHours: finalWorkingHours,
+            lateMinutes: finalLateMinutes,
+            status: status as any,
+          },
+          create: {
+            employeeId: employee.id,
+            date: dateUtc,
+            firstIn,
+            lastOut,
+            workingHours: finalWorkingHours,
+            lateMinutes: finalLateMinutes,
+            status: status as any,
+          },
+        });
+
+        // Update in-memory map in case multiple punches for the same employee/date arrive in one request
+        dailyMap.set(dateKey, {
+          ...existingDaily,
+          firstIn,
+          lastOut,
+          workingHours: finalWorkingHours,
+          lateMinutes: finalLateMinutes,
+          status,
+        });
+
+        const dateFormatted = `${String(punchDate.getDate()).padStart(2, '0')}/${String(punchDate.getMonth() + 1).padStart(2, '0')}/${punchDate.getFullYear()}`;
+        const formatTime12 = (tStr: string) => {
+          if (!tStr) return tStr;
+          const [hStr, mStr] = tStr.split(':');
+          if (!hStr || !mStr) return tStr;
+          let h = parseInt(hStr, 10);
+          const ampm = h >= 12 ? 'PM' : 'AM';
+          h = h % 12 || 12;
+          return `${String(h).padStart(2, '0')}:${mStr} ${ampm}`;
+        };
+
+        let whatsappSent = false;
+        const nowMs = Date.now();
+        const minsAgo = !isNaN(punchDate.getTime()) ? (nowMs - punchDate.getTime()) / (1000 * 60) : 0;
+        const isLivePunch = minsAgo >= -5 && minsAgo <= 15;
+
+        if (employee.mobile && isLivePunch) {
+          if (isNewLogin && firstIn) {
+            const alertRes = await sendAttendanceWhatsAppNotification({
+              employeeName: employee.name,
+              mobile: employee.mobile,
+              type: 'LOGIN',
+              dateStr: dateFormatted,
+              timeStr: formatTime12(firstIn),
+              lateMinutes,
+              shiftStartTime: employee.shiftStartTime || undefined,
+            });
+            whatsappSent = alertRes.success;
+          } else if (isNewLogout && lastOut) {
+            const alertRes = await sendAttendanceWhatsAppNotification({
+              employeeName: employee.name,
+              mobile: employee.mobile,
+              type: 'LOGOUT',
+              dateStr: dateFormatted,
+              timeStr: formatTime12(lastOut),
+              workingHours,
+              loginTime: firstIn,
+              shiftStartTime: employee.shiftStartTime || undefined,
+              shiftEndTime: employee.shiftEndTime || undefined,
+              standardWorkingHours: Number(employee.standardWorkingHours || 9),
+            });
+            whatsappSent = alertRes.success;
+          }
+        }
+
+        results.push({
+          biometricId: bioId,
+          status: 'SUCCESS',
+          whatsappSent,
+          message: `Punch recorded for ${employee.name} (${timeStr}). WhatsApp ${whatsappSent ? 'sent' : 'skipped/disabled'}.`,
+        });
+      }
     }
 
     return NextResponse.json({

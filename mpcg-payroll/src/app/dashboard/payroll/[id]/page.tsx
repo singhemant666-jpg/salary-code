@@ -18,17 +18,19 @@ export default async function PayrollDetailPage({
   params: Promise<{ id: string }>;
   searchParams?: Promise<Record<string, string | undefined>>;
 }) {
-  const { id } = await params;
-  const sParams = searchParams ? await searchParams : {};
+  const [{ id }, sParams] = await Promise.all([
+    params,
+    searchParams ? searchParams : Promise.resolve({} as Record<string, string | undefined>),
+  ]);
   const returnUrl = sParams.returnUrl;
-  const payroll = await getPayrollById(id);
+  const [payroll, settings] = await Promise.all([
+    getPayrollById(id),
+    getPayrollSettings(),
+  ]);
 
   if (!payroll) notFound();
 
   const emp = payroll.employee;
-
-  // Fetch settings for policy rules
-  const settings = await getPayrollSettings();
 
   // Fetch paid leave balance for this employee (6/year, 1 per 2-month period)
   const leaveBalance = await getPaidLeaveBalance(

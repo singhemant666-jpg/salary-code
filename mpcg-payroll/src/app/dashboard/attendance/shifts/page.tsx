@@ -13,8 +13,16 @@ export default async function ShiftOverridesPage({
 }: {
   searchParams: Promise<{ status?: string }>;
 }) {
-  const { status: statusFilter } = (await searchParams) || {};
-  const allOverrides = await getShiftOverrides();
+  const [sParams, allOverrides, employees] = await Promise.all([
+    searchParams,
+    getShiftOverrides(),
+    prisma.employee.findMany({
+      where: { status: 'ACTIVE' },
+      select: { id: true, name: true, employeeId: true, department: true },
+      orderBy: { name: 'asc' },
+    }),
+  ]);
+  const { status: statusFilter } = sParams || {};
 
   // Split into active and archived/deleted records
   const allActive = allOverrides.filter((o: any) => o.status !== 'DELETED');
@@ -33,12 +41,6 @@ export default async function ShiftOverridesPage({
   } else {
     overrides = allActive;
   }
-
-  const employees = await prisma.employee.findMany({
-    where: { status: 'ACTIVE' },
-    select: { id: true, name: true, employeeId: true, department: true },
-    orderBy: { name: 'asc' },
-  });
 
   const uniqueEmployees = new Set(allActive.map((o: any) => o.employeeId)).size;
 

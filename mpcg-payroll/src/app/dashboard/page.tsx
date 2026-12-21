@@ -27,7 +27,10 @@ export default async function DashboardPage({
 }: {
   searchParams?: Promise<Record<string, string | undefined>>;
 }) {
-  const session = await auth();
+  const [session, params] = await Promise.all([
+    auth(),
+    searchParams ? searchParams : Promise.resolve({} as Record<string, string | undefined>),
+  ]);
   if (session?.user && session.user.role !== 'SUPER_ADMIN' && session.user.role !== 'EMPLOYEE') {
     if (!hasPermission(session.user, 'dashboard.view')) {
       if (hasPermission(session.user, 'employees.view')) redirect('/dashboard/employees');
@@ -41,83 +44,113 @@ export default async function DashboardPage({
     }
   }
 
-  const params = searchParams ? await searchParams : {};
   const now = new Date();
+  const explicitMonth = params.month ? parseInt(params.month, 10) : undefined;
+  const explicitYear = params.year ? parseInt(params.year, 10) : undefined;
+  const hasExplicitPeriod = Boolean(explicitMonth && explicitYear);
 
-  // Find all available payroll periods for navigation and smart defaulting
-  const periodGroups = await prisma.monthlyPayroll.groupBy({
-    by: ['year', 'month'],
-    where: { employee: { status: 'ACTIVE' } },
-    _count: { id: true },
-    orderBy: [{ year: 'desc' }, { month: 'desc' }],
-  });
+  const fetchStatsForPeriod = (m: number, y: number) =>
+    Promise.all([
+      prisma.employee.count(),
+      prisma.employee.count({ where: { status: 'ACTIVE' } }),
+      prisma.monthlyPayroll.groupBy({
+        by: ['status'],
+        where: {
+          month: m,
+          year: y,
+          employee: { status: 'ACTIVE' },
+        },
+        _count: { _all: true },
+        _sum: {
+          grossSalary: true,
+          netSalary: true,
+          totalDeduction: true,
+        },
+      }),
+      prisma.attendanceDaily.count({
+        where: {
+          status: 'MISSING_PUNCH',
+          date: {
+            gte: new Date(Date.UTC(y, m - 1, 1)),
+            lte: new Date(Date.UTC(y, m, 0, 23, 59, 59)),
+          },
+        },
+      }),
+      prisma.leave.count({ where: { status: 'PENDING' } }),
+    ]);
 
-  const availablePeriods = periodGroups.map(p => ({
+  const fetchPeriodGroups = () =>
+    prisma.monthlyPayroll.groupBy({
+      by: ['year', 'month'],
+      where: { employee: { status: 'ACTIVE' } },
+      _count: { id: true },
+      orderBy: [{ year: 'desc' }, { month: 'desc' }],
+    });
+
+  let selectedMonth: number;
+  let selectedYear: number;
+  let periodGroups: Awaited<ReturnType<typeof fetchPeriodGroups>>;
+  let totalEmployees: number;
+  let activeEmployees: number;
+  let payrollStatusGroups: Awaited<ReturnType<typeof fetchStatsForPeriod>>[2];
+  let missingPunches: number;
+  let pendingLeaves: number;
+
+  if (hasExplicitPeriod) {
+    selectedMonth = explicitMonth!;
+    selectedYear = explicitYear!;
+    const [pg, statsTuple] = await Promise.all([
+      fetchPeriodGroups(),
+      fetchStatsForPeriod(selectedMonth, selectedYear),
+    ]);
+    periodGroups = pg;
+    [totalEmployees, activeEmployees, payrollStatusGroups, missingPunches, pendingLeaves] = statsTuple;
+  } else {
+    periodGroups = await fetchPeriodGroups();
+
+    const currentCalMonth = now.getMonth() + 1;
+    const currentCalYear = now.getFullYear();
+    const currentHasData = periodGroups.some(
+      (p) => p.month === currentCalMonth && p.year === currentCalYear && p._count.id > 0
+    );
+
+    if (currentHasData) {
+      selectedMonth = explicitMonth || currentCalMonth;
+      selectedYear = explicitYear || currentCalYear;
+    } else if (periodGroups.length > 0) {
+      selectedMonth = explicitMonth || periodGroups[0].month;
+      selectedYear = explicitYear || periodGroups[0].year;
+    } else {
+      selectedMonth = explicitMonth || currentCalMonth;
+      selectedYear = explicitYear || currentCalYear;
+    }
+
+    [totalEmployees, activeEmployees, payrollStatusGroups, missingPunches, pendingLeaves] =
+      await fetchStatsForPeriod(selectedMonth, selectedYear);
+  }
+
+  const availablePeriods = periodGroups.map((p) => ({
     year: p.year,
     month: p.month,
     count: p._count.id,
   }));
 
-  // Determine selected month & year:
-  // 1. Explicit search param if given
-  // 2. If not specified: check if current calendar month has data.
-  //    If not, default to the latest month that has payroll data (e.g. September 2026).
-  let selectedMonth = params.month ? parseInt(params.month, 10) : undefined;
-  let selectedYear = params.year ? parseInt(params.year, 10) : undefined;
+  const statusCountMap = new Map<string, number>();
+  let totalPayrollsCount = 0;
+  let processedCount = 0;
+  let grossTotal = 0;
+  let netTotal = 0;
+  let deductionTotal = 0;
 
-  const currentCalMonth = now.getMonth() + 1;
-  const currentCalYear = now.getFullYear();
-
-  if (!selectedMonth || !selectedYear) {
-    const currentHasData = availablePeriods.some(
-      p => p.month === currentCalMonth && p.year === currentCalYear && p.count > 0
-    );
-
-    if (currentHasData) {
-      selectedMonth = selectedMonth || currentCalMonth;
-      selectedYear = selectedYear || currentCalYear;
-    } else if (availablePeriods.length > 0) {
-      selectedMonth = selectedMonth || availablePeriods[0].month;
-      selectedYear = selectedYear || availablePeriods[0].year;
-    } else {
-      selectedMonth = selectedMonth || currentCalMonth;
-      selectedYear = selectedYear || currentCalYear;
-    }
+  for (const g of payrollStatusGroups) {
+    const cnt = g._count._all;
+    statusCountMap.set(g.status, cnt);
+    totalPayrollsCount += cnt;
+    if (g.status !== 'DRAFT') processedCount += cnt;
+    grossTotal += Number(g._sum.grossSalary || 0);
+    netTotal += Number(g._sum.netSalary || 0);
+    deductionTotal += Number(g._sum.totalDeduction || 0);
   }
-
-  // Fetch stats for the selected period
-  const [
-    totalEmployees,
-    activeEmployees,
-    currentPayrolls,
-    missingPunches,
-    pendingLeaves,
-  ] = await Promise.all([
-    prisma.employee.count(),
-    prisma.employee.count({ where: { status: 'ACTIVE' } }),
-    prisma.monthlyPayroll.findMany({
-      where: { 
-        month: selectedMonth, 
-        year: selectedYear,
-        employee: { status: 'ACTIVE' },
-      },
-    }),
-    prisma.attendanceDaily.count({
-      where: {
-        status: 'MISSING_PUNCH',
-        date: {
-          gte: new Date(Date.UTC(selectedYear, selectedMonth - 1, 1)),
-          lte: new Date(Date.UTC(selectedYear, selectedMonth, 0, 23, 59, 59)),
-        },
-      },
-    }),
-    prisma.leave.count({ where: { status: 'PENDING' } }),
-  ]);
-
-  const processedCount = currentPayrolls.filter((p: any) => p.status !== 'DRAFT').length;
-  const grossTotal = currentPayrolls.reduce((sum: number, p: any) => sum + Number(p.grossSalary), 0);
-  const netTotal = currentPayrolls.reduce((sum: number, p: any) => sum + Number(p.netSalary), 0);
-  const deductionTotal = currentPayrolls.reduce((sum: number, p: any) => sum + Number(p.totalDeduction), 0);
 
   const months = ['', 'January', 'February', 'March', 'April', 'May', 'June',
     'July', 'August', 'September', 'October', 'November', 'December'];
@@ -190,8 +223,8 @@ export default async function DashboardPage({
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
             <div>
               <span className="stat-label">Payroll Processed</span>
-              <div className="stat-value">{processedCount}/{currentPayrolls.length}</div>
-              <div className="stat-subtitle">{currentPayrolls.length - processedCount} pending calculation</div>
+              <div className="stat-value">{processedCount}/{totalPayrollsCount}</div>
+              <div className="stat-subtitle">{totalPayrollsCount - processedCount} pending calculation</div>
             </div>
             <div style={{
               padding: '0.65rem',
@@ -368,7 +401,7 @@ export default async function DashboardPage({
       </div>
 
       {/* Recent Payroll Pipeline Widget */}
-      {currentPayrolls.length > 0 && (
+      {totalPayrollsCount > 0 && (
         <div className="glass-card-static" style={{ padding: '1.35rem 1.5rem' }}>
           <div className="flex-between" style={{ marginBottom: '1rem' }}>
             <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>
@@ -380,7 +413,7 @@ export default async function DashboardPage({
           </div>
           <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
             {['DRAFT', 'CALCULATED', 'UNDER_REVIEW', 'APPROVED', 'FINALIZED', 'SALARY_SLIP_GENERATED'].map(status => {
-              const count = currentPayrolls.filter((p: any) => p.status === status).length;
+              const count = statusCountMap.get(status) || 0;
               const badgeClass = {
                 DRAFT: 'badge-draft',
                 CALCULATED: 'badge-calculated',

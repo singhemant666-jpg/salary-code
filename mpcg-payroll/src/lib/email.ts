@@ -1,5 +1,5 @@
 import nodemailer from 'nodemailer';
-import { prisma } from '@/lib/prisma';
+import { getCachedPayrollSetting } from '@/lib/settings-cache';
 import { formatINR } from '@/lib/currency-utils';
 
 export interface SMTPSettings {
@@ -29,11 +29,9 @@ export async function getSMTPSettings(): Promise<SMTPSettings> {
   let settings: SMTPSettings = { ...DEFAULT_SMTP };
 
   try {
-    const setting = await prisma.payrollSetting.findUnique({
-      where: { key: 'smtp_email_config' },
-    });
-    if (setting && setting.value) {
-      const parsed = JSON.parse(setting.value);
+    const raw = await getCachedPayrollSetting('smtp_email_config');
+    if (raw) {
+      const parsed = JSON.parse(raw);
       settings = { ...DEFAULT_SMTP, ...parsed };
     }
   } catch (error) {

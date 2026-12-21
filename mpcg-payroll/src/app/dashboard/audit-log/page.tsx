@@ -7,7 +7,7 @@ export default async function AuditLogPage() {
   const [logs, total] = await Promise.all([
     prisma.auditLog.findMany({
       orderBy: { createdAt: 'desc' },
-      take: 2000,
+      take: 500,
     }),
     prisma.auditLog.count(),
   ]);

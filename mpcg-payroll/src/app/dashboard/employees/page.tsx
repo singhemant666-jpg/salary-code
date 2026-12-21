@@ -14,11 +14,14 @@ export default async function EmployeesPage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
-  const session = await auth();
+  const [session, rawParams, cachedDeps] = await Promise.all([
+    auth(),
+    searchParams,
+    getDepartments().catch(() => [] as string[]),
+  ]);
   const canCreate = hasPermission(session?.user, 'employees.create');
   const canSalary = hasPermission(session?.user, 'employees.salary');
 
-  const rawParams = await searchParams;
   const params = rawParams || {};
   const search = params.search || '';
   const status = params.status || '';
@@ -36,18 +39,14 @@ export default async function EmployeesPage({
   let employees: any[] = [];
   let total = 0;
   let totalPages = 1;
-  let departments: string[] = [];
+  const departments: string[] = cachedDeps;
   let loadError: string | null = null;
 
   try {
-    const [empRes, depRes] = await Promise.all([
-      getEmployees({ search, status, department, page, pageSize: 20 }),
-      getDepartments(),
-    ]);
+    const empRes = await getEmployees({ search, status, department, page, pageSize: 20 });
     employees = empRes?.data || [];
     total = empRes?.total || 0;
     totalPages = empRes?.totalPages || 1;
-    departments = depRes || [];
   } catch (err: any) {
     console.error('Failed to load employees on page:', err);
     loadError = err?.message || 'Failed to load employee records from database.';

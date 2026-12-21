@@ -27,6 +27,7 @@ import {
   extractS3KeyFromLocation,
 } from '@/lib/salary-slip-version';
 import { revalidatePath } from 'next/cache';
+import { invalidatePayrollSettingCache } from '@/lib/settings-cache';
 import type nodemailer from 'nodemailer';
 import fs from 'fs/promises';
 import path from 'path';
@@ -782,6 +783,7 @@ export async function saveSMTPSettings(config: SMTPSettings) {
       },
     });
 
+    invalidatePayrollSettingCache('smtp_email_config');
     resetEmailTransporter();
     revalidatePath('/dashboard/settings/email');
     return { success: true, message: 'SMTP email settings saved successfully!' };

@@ -3,6 +3,7 @@ import { ensureDatabaseSchemaSynced } from '@/lib/db-auto-migrate';
 
 import { prisma } from '@/lib/prisma';
 import { auth } from '@/lib/auth';
+import { getCachedPayrollSetting, invalidatePayrollSettingCache } from '@/lib/settings-cache';
 import { revalidatePath } from 'next/cache';
 import type { ActionResult } from '@/types';
 import { calculateEmployeePayrollInternal } from '@/actions/payroll';
@@ -297,10 +298,8 @@ export async function createLeave(formData: FormData): Promise<ActionResult> {
  */
 export async function getLeaveApprovalOtpPhone(): Promise<string> {
   try {
-    const s = await prisma.payrollSetting.findUnique({
-      where: { key: 'leave_approval_otp_phone' },
-    });
-    return s?.value?.trim() || '9967904923';
+    const val = await getCachedPayrollSetting('leave_approval_otp_phone');
+    return val?.trim() || '9967904923';
   } catch {
     return '9967904923';
   }
@@ -326,6 +325,7 @@ export async function updateLeaveApprovalOtpPhone(newPhone: string): Promise<Act
         description: 'Mobile number for leave approval OTP verification',
       },
     });
+    invalidatePayrollSettingCache('leave_approval_otp_phone');
     return { success: true, message: `Leave approval OTP number updated to +91 ${clean}` };
   } catch (e: any) {
     return { success: false, message: e.message || 'Failed to update phone number' };

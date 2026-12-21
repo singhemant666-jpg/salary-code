@@ -5,6 +5,24 @@ import bcrypt from 'bcryptjs';
 
 import { parsePermissions } from '@/lib/permissions';
 
+interface CachedSessionUser {
+  role: 'SUPER_ADMIN' | 'HR_ADMIN' | 'ACCOUNTANT' | 'EMPLOYEE';
+  status: string;
+  permissions: string[];
+  expiresAt: number;
+}
+
+const SESSION_USER_CACHE_TTL_MS = 10_000;
+const sessionUserCache = new Map<string, CachedSessionUser>();
+
+export function invalidateUserSessionCache(userId?: string): void {
+  if (userId) {
+    sessionUserCache.delete(userId);
+  } else {
+    sessionUserCache.clear();
+  }
+}
+
 declare module 'next-auth' {
   interface Session {
     user: {
@@ -113,8 +131,22 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         }
 
         // In Node.js runtime (layouts, pages, server actions, route handlers):
-        // Fetch fresh role, status, and permissions from DB on every request
-        // so admin changes take effect immediately without re-login
+        // Use a short 10s TTL cache (immediately invalidated on user updates/blocks)
+        // so pages avoid repeated auth SQL roundtrips while keeping changes instant.
+        const userId = String(token.id || '');
+        const now = Date.now();
+        const cached = userId ? sessionUserCache.get(userId) : undefined;
+        if (cached && cached.expiresAt > now) {
+          if (cached.status === 'INACTIVE') {
+            session.user.role = 'EMPLOYEE' as any;
+            session.user.permissions = [];
+          } else {
+            session.user.role = cached.role;
+            session.user.permissions = cached.permissions;
+          }
+          return session;
+        }
+
         try {
           const freshRows: any[] = await prisma.$queryRaw`
             SELECT role, status, permissions FROM users WHERE id = ${token.id} LIMIT 1
@@ -122,6 +154,16 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           const freshUser = freshRows[0];
 
           if (freshUser) {
+            const parsedPerms = parsePermissions(freshUser.permissions, freshUser.role);
+            if (userId) {
+              sessionUserCache.set(userId, {
+                role: freshUser.role as 'SUPER_ADMIN' | 'HR_ADMIN' | 'ACCOUNTANT' | 'EMPLOYEE',
+                status: String(freshUser.status || 'ACTIVE'),
+                permissions: parsedPerms,
+                expiresAt: now + SESSION_USER_CACHE_TTL_MS,
+              });
+            }
+
             // Block inactive users in real-time
             if (freshUser.status === 'INACTIVE') {
               session.user.role = 'EMPLOYEE' as any;
@@ -130,7 +172,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             }
 
             session.user.role = freshUser.role as 'SUPER_ADMIN' | 'HR_ADMIN' | 'ACCOUNTANT' | 'EMPLOYEE';
-            session.user.permissions = parsePermissions(freshUser.permissions, freshUser.role);
+            session.user.permissions = parsedPerms;
           } else {
             // User deleted — fall back to stale token
             session.user.role = token.role as 'SUPER_ADMIN' | 'HR_ADMIN' | 'ACCOUNTANT' | 'EMPLOYEE';

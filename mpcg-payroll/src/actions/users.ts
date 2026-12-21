@@ -1,7 +1,7 @@
 'use server';
 
 import { prisma } from '@/lib/prisma';
-import { auth } from '@/lib/auth';
+import { auth, invalidateUserSessionCache } from '@/lib/auth';
 import { revalidatePath } from 'next/cache';
 import type { ActionResult } from '@/types';
 import bcrypt from 'bcryptjs';
@@ -142,6 +142,7 @@ export async function updateUser(userId: string, formData: FormData): Promise<Ac
       }
     }
 
+    invalidateUserSessionCache(userId);
     revalidatePath('/dashboard/settings/users');
     return { success: true, message: `User "${name}" updated successfully!` };
   } catch (error: any) {
@@ -168,6 +169,7 @@ export async function deleteUser(userId: string): Promise<ActionResult> {
       where: { id: userId },
     });
 
+    invalidateUserSessionCache(userId);
     revalidatePath('/dashboard/settings/users');
     return { success: true, message: 'User deleted successfully!' };
   } catch (error: any) {
@@ -205,6 +207,7 @@ export async function toggleUserStatus(userId: string): Promise<ActionResult> {
       data: { status: newStatus },
     });
 
+    invalidateUserSessionCache(userId);
     revalidatePath('/dashboard/settings/users');
     return {
       success: true,

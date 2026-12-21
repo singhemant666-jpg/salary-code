@@ -1,4 +1,4 @@
-import { prisma } from '@/lib/prisma';
+import { getCachedPayrollSetting } from '@/lib/settings-cache';
 
 export interface WhatsAppNotificationPayload {
   employeeName: string;
@@ -186,11 +186,9 @@ export async function getWhatsAppSettings(): Promise<WhatsAppSettings> {
   let settings: WhatsAppSettings = { ...DEFAULT_SETTINGS };
 
   try {
-    const setting = await prisma.payrollSetting.findUnique({
-      where: { key: 'whatsapp_gupshup_config' },
-    });
-    if (setting && setting.value) {
-      const parsed = JSON.parse(setting.value);
+    const raw = await getCachedPayrollSetting('whatsapp_gupshup_config');
+    if (raw) {
+      const parsed = JSON.parse(raw);
       settings = { ...DEFAULT_SETTINGS, ...parsed };
     }
   } catch (error) {

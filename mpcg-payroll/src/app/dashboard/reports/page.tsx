@@ -16,13 +16,40 @@ export default async function ReportsPage({
   const params = await searchParams;
   const now = new Date();
 
-  // Find all available payroll periods for quick selection
-  const availablePeriodsRaw = await prisma.monthlyPayroll.groupBy({
-    by: ['year', 'month'],
-    where: { employee: { status: 'ACTIVE' } },
-    _count: { id: true },
-    orderBy: [{ year: 'desc' }, { month: 'desc' }],
-  });
+  const explicitMonth = params.month ? parseInt(params.month, 10) : 0;
+  const explicitYear = params.year ? parseInt(params.year, 10) : 0;
+  const hasValidExplicit = explicitMonth >= 1 && explicitMonth <= 12 && explicitYear > 0;
+
+  const fetchPeriodGroups = () =>
+    prisma.monthlyPayroll.groupBy({
+      by: ['year', 'month'],
+      where: { employee: { status: 'ACTIVE' } },
+      _count: { id: true },
+      orderBy: [{ year: 'desc' }, { month: 'desc' }],
+    });
+
+  let month = explicitMonth;
+  let year = explicitYear;
+  let availablePeriodsRaw: Awaited<ReturnType<typeof fetchPeriodGroups>>;
+  let payrollResult: Awaited<ReturnType<typeof getPayrollData>>;
+
+  if (hasValidExplicit) {
+    [availablePeriodsRaw, payrollResult] = await Promise.all([
+      fetchPeriodGroups(),
+      getPayrollData(month, year),
+    ]);
+  } else {
+    availablePeriodsRaw = await fetchPeriodGroups();
+
+    if (availablePeriodsRaw.length > 0) {
+      month = availablePeriodsRaw[0].month;
+      year = availablePeriodsRaw[0].year;
+    } else {
+      month = now.getMonth() + 1;
+      year = now.getFullYear();
+    }
+    payrollResult = await getPayrollData(month, year);
+  }
 
   const availablePeriods = availablePeriodsRaw.map((p) => ({
     year: p.year,
@@ -30,22 +57,7 @@ export default async function ReportsPage({
     count: p._count.id,
   }));
 
-  // Determine selected month and year (fallback to latest period with data)
-  let month = params.month ? parseInt(params.month, 10) : 0;
-  let year = params.year ? parseInt(params.year, 10) : 0;
-
-  if (!month || !year || month < 1 || month > 12) {
-    if (availablePeriods.length > 0) {
-      month = availablePeriods[0].month;
-      year = availablePeriods[0].year;
-    } else {
-      month = now.getMonth() + 1;
-      year = now.getFullYear();
-    }
-  }
-
-  // Fetch full payroll data for the selected month/year
-  const { payrolls, stats } = await getPayrollData(month, year);
+  const { payrolls, stats } = payrollResult;
   const plainPayrolls = JSON.parse(JSON.stringify(payrolls));
   const monthName = getMonthName(month);
 

@@ -10,7 +10,9 @@ export const revalidate = 0;
  */
 export async function GET(req: NextRequest) {
   try {
-    const settings = await prisma.payrollSetting.findMany();
+    const settings = await prisma.payrollSetting.findMany({
+      select: { key: true, value: true },
+    });
     const result: Record<string, string> = {};
     for (const s of settings) {
       result[s.key] = s.value;

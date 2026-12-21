@@ -5,47 +5,46 @@ import { prisma } from '@/lib/prisma';
 import LeavesClient, { type LeaveItem } from './LeavesClient';
 
 export default async function LeavesPage() {
-  // Fetch clinical skills via direct raw SQL for complete runtime safety
-  const skillsMap = new Map<string, string | null>();
-  try {
-    const skillsRows = await prisma.$queryRaw<Array<{ employeeId: string; clinicalSkills: string | null }>>`SELECT employeeId, clinicalSkills FROM employees`;
-    skillsRows.forEach((r) => skillsMap.set(r.employeeId, r.clinicalSkills));
-  } catch {
-    // Ignore if not present
-  }
-
-  const rawLeaves = await prisma.leave.findMany({
-    include: {
-      employee: {
-        select: {
-          employeeId: true,
-          name: true,
-          department: true,
-          mobile: true,
-          designation: true,
-          shiftStartTime: true,
-          shiftEndTime: true,
+  // Run all 3 independent queries in parallel
+  const [skillsRows, rawLeaves, rawEmployees] = await Promise.all([
+    prisma.$queryRaw<Array<{ employeeId: string; clinicalSkills: string | null }>>`
+      SELECT employeeId, clinicalSkills FROM employees
+    `.catch(() => [] as Array<{ employeeId: string; clinicalSkills: string | null }>),
+    prisma.leave.findMany({
+      include: {
+        employee: {
+          select: {
+            employeeId: true,
+            name: true,
+            department: true,
+            mobile: true,
+            designation: true,
+            shiftStartTime: true,
+            shiftEndTime: true,
+          },
         },
       },
-    },
-    orderBy: { createdAt: 'desc' },
-    take: 250,
-  });
+      orderBy: { createdAt: 'desc' },
+      take: 250,
+    }),
+    prisma.employee.findMany({
+      where: { status: 'ACTIVE' },
+      select: {
+        id: true,
+        name: true,
+        employeeId: true,
+        department: true,
+        designation: true,
+        shiftStartTime: true,
+        shiftEndTime: true,
+        mobile: true,
+      },
+      orderBy: { name: 'asc' },
+    }),
+  ]);
 
-  const rawEmployees = await prisma.employee.findMany({
-    where: { status: 'ACTIVE' },
-    select: {
-      id: true,
-      name: true,
-      employeeId: true,
-      department: true,
-      designation: true,
-      shiftStartTime: true,
-      shiftEndTime: true,
-      mobile: true,
-    },
-    orderBy: { name: 'asc' },
-  });
+  const skillsMap = new Map<string, string | null>();
+  skillsRows.forEach((r) => skillsMap.set(r.employeeId, r.clinicalSkills));
 
   const employees = rawEmployees.map((emp) => ({
     ...emp,

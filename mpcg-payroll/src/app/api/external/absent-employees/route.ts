@@ -147,27 +147,51 @@ export async function handleAbsentEmployeesRequest(req: NextRequest) {
       };
     }
 
-    const leaves = await prisma.leave.findMany({
-      where: leaveWhereClause,
-      include: {
-        employee: {
-          select: {
-            id: true,
-            employeeId: true,
-            biometricId: true,
-            name: true,
-            department: true,
-            designation: true,
-            branch: true,
-            mobile: true,
-            shiftStartTime: true,
-            shiftEndTime: true,
-            status: true,
-          },
-        },
-      },
-      orderBy: [{ fromDate: 'asc' }, { employee: { name: 'asc' } }],
-    });
+    const employeeSelect = {
+      id: true,
+      employeeId: true,
+      biometricId: true,
+      name: true,
+      department: true,
+      designation: true,
+      branch: true,
+      mobile: true,
+      shiftStartTime: true,
+      shiftEndTime: true,
+      status: true,
+    };
+
+    const shouldFetchDaily = !isRangeQuery && includeAttendance;
+    const attendanceWhereClause: any = {
+      date: new Date(`${startDateStr}T00:00:00.000Z`),
+      status: { in: ['ABSENT', 'PAID_LEAVE', 'UNPAID_LEAVE'] },
+    };
+    if (departmentParam) {
+      attendanceWhereClause.employee = {
+        department: { contains: departmentParam },
+      };
+    }
+    if (branchParam) {
+      attendanceWhereClause.employee = {
+        ...(attendanceWhereClause.employee || {}),
+        branch: { contains: branchParam },
+      };
+    }
+
+    // Fetch leaves and daily absences in parallel when both are needed
+    const [leaves, dailyAbsences] = await Promise.all([
+      prisma.leave.findMany({
+        where: leaveWhereClause,
+        include: { employee: { select: employeeSelect } },
+        orderBy: [{ fromDate: 'asc' }, { employee: { name: 'asc' } }],
+      }),
+      shouldFetchDaily
+        ? prisma.attendanceDaily.findMany({
+            where: attendanceWhereClause,
+            include: { employee: { select: employeeSelect } },
+          })
+        : Promise.resolve([]),
+    ]);
 
     // Employee map to avoid duplicates
     const employeeAbsenceMap = new Map<string, any>();
@@ -217,49 +241,8 @@ export async function handleAbsentEmployeesRequest(req: NextRequest) {
       });
     }
 
-    // 2. If single date query and includeAttendance is true, check Daily Attendance records
-    if (!isRangeQuery && includeAttendance) {
-      const targetDateUtc = new Date(`${startDateStr}T00:00:00.000Z`);
-
-      const attendanceWhereClause: any = {
-        date: targetDateUtc,
-        status: { in: ['ABSENT', 'PAID_LEAVE', 'UNPAID_LEAVE'] },
-      };
-
-      if (departmentParam) {
-        attendanceWhereClause.employee = {
-          department: { contains: departmentParam },
-        };
-      }
-
-      if (branchParam) {
-        attendanceWhereClause.employee = {
-          ...(attendanceWhereClause.employee || {}),
-          branch: { contains: branchParam },
-        };
-      }
-
-      const dailyAbsences = await prisma.attendanceDaily.findMany({
-        where: attendanceWhereClause,
-        include: {
-          employee: {
-            select: {
-              id: true,
-              employeeId: true,
-              biometricId: true,
-              name: true,
-              department: true,
-              designation: true,
-              branch: true,
-              mobile: true,
-              shiftStartTime: true,
-              shiftEndTime: true,
-              status: true,
-            },
-          },
-        },
-      });
-
+    // Merge unmarked daily attendance absences
+    if (shouldFetchDaily) {
       for (const da of dailyAbsences) {
         const emp = da.employee;
         if (!emp || employeeAbsenceMap.has(emp.employeeId)) continue;

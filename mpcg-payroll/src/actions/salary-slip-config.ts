@@ -1,6 +1,7 @@
 'use server';
 
 import { prisma } from '@/lib/prisma';
+import { getCachedPayrollSetting, invalidatePayrollSettingCache } from '@/lib/settings-cache';
 import { revalidatePath } from 'next/cache';
 
 export interface CustomLineItem {
@@ -54,13 +55,11 @@ const defaultConfig: SalarySlipLayoutConfig = {
 
 export async function getSalarySlipLayoutConfig(): Promise<SalarySlipLayoutConfig> {
   try {
-    const setting = await prisma.payrollSetting.findUnique({
-      where: { key: 'salary_slip_layout_config' },
-    });
+    const raw = await getCachedPayrollSetting('salary_slip_layout_config');
 
-    if (setting && setting.value) {
+    if (raw) {
       try {
-        const parsed = JSON.parse(setting.value);
+        const parsed = JSON.parse(raw);
         return {
           ...defaultConfig,
           ...parsed,
@@ -93,6 +92,7 @@ export async function saveSalarySlipLayoutConfig(config: SalarySlipLayoutConfig)
       },
     });
 
+    invalidatePayrollSettingCache('salary_slip_layout_config');
     revalidatePath('/dashboard/salary-slips');
     revalidatePath('/dashboard/settings/salary-slip-layout');
     return { success: true, message: 'Salary slip layout template saved successfully!' };

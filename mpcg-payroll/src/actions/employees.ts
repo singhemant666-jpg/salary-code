@@ -298,6 +298,7 @@ export async function createEmployee(formData: FormData): Promise<ActionResult> 
       reason: `Created new employee profile: ${data.name} (${data.employeeId}) · ${data.designation || 'No designation'} · Basic: ₹${Number(data.basicSalary || 0).toLocaleString('en-IN')}`,
     });
 
+    invalidateDepartmentsCache();
     revalidatePath('/dashboard/employees');
     return { success: true, message: `Employee "${data.name}" created successfully` };
   } catch (error) {
@@ -339,17 +340,31 @@ export async function getEmployees(params?: {
     where.department = department;
   }
 
+  const employeeListSelect = {
+    id: true,
+    employeeId: true,
+    biometricId: true,
+    name: true,
+    designation: true,
+    department: true,
+    status: true,
+    exitDate: true,
+    heldSalaryBalance: true,
+    salaryStructures: {
+      where: { isActive: true },
+      orderBy: { effectiveDate: 'desc' as const },
+      take: 1,
+      select: {
+        basicSalary: true,
+      },
+    },
+  };
+
   try {
     const [employees, total] = await Promise.all([
       prisma.employee.findMany({
         where: where as never,
-        include: {
-          salaryStructures: {
-            where: { isActive: true },
-            orderBy: { effectiveDate: 'desc' },
-            take: 1,
-          },
-        },
+        select: employeeListSelect,
         orderBy: { createdAt: 'desc' },
         skip: (page - 1) * pageSize,
         take: pageSize,
@@ -373,13 +388,7 @@ export async function getEmployees(params?: {
         const [employees, total] = await Promise.all([
           prisma.employee.findMany({
             where: where as never,
-            include: {
-              salaryStructures: {
-                where: { isActive: true },
-                orderBy: { effectiveDate: 'desc' },
-                take: 1,
-              },
-            },
+            select: employeeListSelect,
             orderBy: { createdAt: 'desc' },
             skip: (page - 1) * pageSize,
             take: pageSize,
@@ -899,6 +908,7 @@ export async function updateEmployee(id: string, formData: FormData): Promise<Ac
       reason: reasonText,
     });
 
+    invalidateDepartmentsCache();
     revalidatePath('/dashboard/employees');
     revalidatePath(`/dashboard/employees/${id}`);
     revalidatePath('/dashboard/attendance');
@@ -1053,13 +1063,26 @@ export async function toggleEmployeeOvertime(id: string): Promise<ActionResult> 
 // Get Departments (for filter dropdown)
 // ============================================================
 
+let cachedDepartments: { value: string[]; expiresAt: number } | null = null;
+const DEPARTMENTS_CACHE_TTL_MS = 30_000;
+
+function invalidateDepartmentsCache(): void {
+  cachedDepartments = null;
+}
+
 export async function getDepartments(): Promise<string[]> {
+  const now = Date.now();
+  if (cachedDepartments && cachedDepartments.expiresAt > now) {
+    return cachedDepartments.value;
+  }
   const departments = await prisma.employee.findMany({
     select: { department: true },
     distinct: ['department'],
     where: { department: { not: null } },
   });
-  return departments.map((d: { department: string | null }) => d.department).filter(Boolean) as string[];
+  const list = departments.map((d: { department: string | null }) => d.department).filter(Boolean) as string[];
+  cachedDepartments = { value: list, expiresAt: now + DEPARTMENTS_CACHE_TTL_MS };
+  return list;
 }
 
 // ============================================================
@@ -1101,6 +1124,7 @@ export async function deleteEmployee(id: string): Promise<ActionResult> {
       reason: `Permanently deleted employee: ${employee.name} (${employee.employeeId})`,
     });
 
+    invalidateDepartmentsCache();
     revalidatePath('/dashboard/employees');
     return { success: true, message: `Employee "${employee.name}" deleted` };
   } catch (error) {
@@ -1123,6 +1147,7 @@ export async function clearSampleEmployees(): Promise<ActionResult> {
       where: { employeeId: { in: sampleIds } },
     });
 
+    invalidateDepartmentsCache();
     revalidatePath('/dashboard/employees');
     return { success: true, message: `Removed ${result.count} sample employees` };
   } catch (error) {
@@ -1157,6 +1182,7 @@ export async function deleteAllEmployees(): Promise<ActionResult> {
       reason: 'User wiped all employee database records',
     });
 
+    invalidateDepartmentsCache();
     revalidatePath('/dashboard/employees');
     revalidatePath('/dashboard/attendance');
     revalidatePath('/dashboard/payroll');

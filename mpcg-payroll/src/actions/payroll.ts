@@ -14,13 +14,14 @@ import { isEmployeeSandwichRuleEnabled, isEmployeeMissingPunchPenaltyEnabled, ge
 import path from 'path';
 import type { ActionResult, PayrollSettings, DEFAULT_SETTINGS } from '@/types';
 import { hasPermission } from '@/lib/permissions';
+import { getCachedAllPayrollSettings, invalidatePayrollSettingCache } from '@/lib/settings-cache';
 
 // ============================================================
 // Get Payroll Settings
 // ============================================================
 
 export async function getPayrollSettings(): Promise<PayrollSettings> {
-  const settings = await prisma.payrollSetting.findMany();
+  const settings = await getCachedAllPayrollSettings();
   const defaults = {
     standard_working_hours: 8,
     half_day_threshold: 5,
@@ -82,6 +83,7 @@ export async function savePayrollSettings(formData: FormData): Promise<ActionRes
       });
     }
 
+    invalidatePayrollSettingCache();
     await createAuditLog({
       userId: session.user.id,
       userName: session.user.name,
@@ -1985,6 +1987,8 @@ export async function getPayrollData(month: number, year: number) {
           tdsMode: true,
           tdsAmount: true,
           ptApplicable: true,
+          missingPunchPenalty: true,
+          sandwichRule: true,
         },
       },
       salarySlip: true,
@@ -1992,29 +1996,61 @@ export async function getPayrollData(month: number, year: number) {
     orderBy: { employee: { name: 'asc' } },
   });
 
-  // Query late arrivals for this month from attendanceDaily (evaluating against two-stage late policy)
-  try {
-    const settings = await getPayrollSettings();
-    const defaultLateThreshold = Number(settings.late_threshold_minutes ?? 10);
-    const lateGraceLimit = Number(settings.late_allowed_grace_count ?? 5);
-    const lateRuleMode: LateRuleMode = settings.late_rule_mode === 'COUNT_ONLY' ? 'COUNT_ONLY' : 'WITH_THRESHOLD';
+  if (payrolls.length > 0) {
+    const empIds = payrolls.map((p) => p.employeeId);
     const startDate = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0));
     const endDate = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
 
-    const lateRecords = await prisma.attendanceDaily.findMany({
-      where: {
-        date: { gte: startDate, lte: endDate },
-        lateMinutes: { gt: 0 },
-        status: { in: ['PRESENT', 'WORK_FROM_HOME', 'ON_DUTY', 'HALF_DAY', 'MISSING_PUNCH'] },
-      },
-      select: {
-        employeeId: true,
-        lateMinutes: true,
-        date: true,
-        remarks: true,
-      },
-      orderBy: { date: 'asc' },
-    });
+    // Fetch settings, late records, absent counts, raw penalty/waiver flags, and leave history in ONE parallel batch
+    const [settings, lateRecords, absentGroups, rawPenalties, allPayrolls] = await Promise.all([
+      getPayrollSettings().catch(() => null),
+      prisma.attendanceDaily.findMany({
+        where: {
+          employeeId: { in: empIds },
+          date: { gte: startDate, lte: endDate },
+          lateMinutes: { gt: 0 },
+          status: { in: ['PRESENT', 'WORK_FROM_HOME', 'ON_DUTY', 'HALF_DAY', 'MISSING_PUNCH'] },
+        },
+        select: {
+          employeeId: true,
+          lateMinutes: true,
+          date: true,
+          remarks: true,
+        },
+        orderBy: { date: 'asc' },
+      }).catch((err) => {
+        console.warn('Could not query late attendance counts:', err);
+        return [];
+      }),
+      prisma.attendanceDaily.groupBy({
+        by: ['employeeId'],
+        where: {
+          employeeId: { in: empIds },
+          date: { gte: startDate, lte: endDate },
+          status: 'ABSENT',
+        },
+        _count: { _all: true },
+      }).catch(() => []),
+      prisma.$queryRaw<any[]>`
+        SELECT id, suddenLeavePenaltyDays, suddenLeavePenaltyDeduction, waiveLatePenaltyDeduction, waiveSuddenLeaveDeduction, waiveLopDeduction, waivePtDeduction, waiveMissingPunchDeduction, isTdsCustomized, isHoldSalaryCustomized, holdSalaryDeduction
+        FROM monthly_payroll
+        WHERE month = ${month} AND year = ${year}
+      `.catch((e) => {
+        console.warn('Could not query raw sudden leave penalties and waivers:', e);
+        return [];
+      }),
+      prisma.monthlyPayroll.findMany({
+        where: { employeeId: { in: empIds } },
+        select: { id: true, employeeId: true, month: true, year: true, paidLeaveAdjustment: true },
+      }).catch((e) => {
+        console.warn('Could not precompute leave balances in getPayrollData:', e);
+        return [];
+      }),
+    ]);
+
+    const defaultLateThreshold = Number(settings?.late_threshold_minutes ?? 10);
+    const lateGraceLimit = Number(settings?.late_allowed_grace_count ?? 5);
+    const lateRuleMode: LateRuleMode = settings?.late_rule_mode === 'COUNT_ONLY' ? 'COUNT_ONLY' : 'WITH_THRESHOLD';
 
     const empThresholdMap = new Map(
       payrolls.map((p) => [
@@ -2028,6 +2064,16 @@ export async function getPayrollData(month: number, year: number) {
       const list = recordsByEmp.get(rec.employeeId) || [];
       list.push(rec);
       recordsByEmp.set(rec.employeeId, list);
+    }
+
+    const absentCountMap = new Map(absentGroups.map((g) => [g.employeeId, g._count._all]));
+    const penaltyMap = new Map(rawPenalties.map((r) => [r.id, r]));
+
+    const payrollsByEmp = new Map<string, typeof allPayrolls>();
+    for (const rec of allPayrolls) {
+      const list = payrollsByEmp.get(rec.employeeId) || [];
+      list.push(rec);
+      payrollsByEmp.set(rec.employeeId, list);
     }
 
     for (const p of payrolls) {
@@ -2060,40 +2106,8 @@ export async function getPayrollData(month: number, year: number) {
 
       (p as any).lateCount = count;
       (p as any).totalLateMinutes = totalMinutes;
-    }
-
-    // Count unapproved/sudden absent days (status = ABSENT) per employee for LOP display
-    const absentGroups = await prisma.attendanceDaily.groupBy({
-      by: ['employeeId'],
-      where: {
-        date: { gte: startDate, lte: endDate },
-        status: 'ABSENT',
-      },
-      _count: { _all: true },
-    });
-    const absentCountMap = new Map(absentGroups.map((g) => [g.employeeId, g._count._all]));
-    for (const p of payrolls) {
       (p as any).suddenLeaveCount = absentCountMap.get(p.employeeId) || 0;
-    }
-  } catch (lateErr) {
-    console.warn('Could not query late attendance counts:', lateErr);
-  }
 
-  // Attach raw sudden leave penalty and waiver values to bypass any stale Prisma Client field filters
-  try {
-    const rawPenalties: any[] = await prisma.$queryRaw`
-      SELECT id, suddenLeavePenaltyDays, suddenLeavePenaltyDeduction, waiveLatePenaltyDeduction, waiveSuddenLeaveDeduction, waiveLopDeduction, waivePtDeduction, waiveMissingPunchDeduction, isTdsCustomized, isHoldSalaryCustomized, holdSalaryDeduction 
-      FROM monthly_payroll 
-      WHERE month = ${month} AND year = ${year}
-    `;
-    const penaltyMap = new Map(rawPenalties.map(r => [r.id, r]));
-
-    const rawEmpSettings: any[] = await prisma.$queryRaw`
-      SELECT id, missingPunchPenalty, sandwichRule, ptApplicable, tdsEnabled, tdsPercentage, tdsMode, tdsAmount FROM employees
-    `;
-    const empSettingsMap = new Map(rawEmpSettings.map(r => [r.id, r]));
-
-    for (const p of payrolls) {
       const raw = penaltyMap.get(p.id);
       if (raw) {
         (p as any).suddenLeavePenaltyDays = Number(raw.suddenLeavePenaltyDays || 0);
@@ -2110,121 +2124,101 @@ export async function getPayrollData(month: number, year: number) {
           p.holdSalaryDeduction = Number(raw.holdSalaryDeduction) as any;
         }
       }
-      const empSet = empSettingsMap.get(p.employeeId);
-      if (empSet && p.employee) {
-        (p.employee as any).missingPunchPenalty = empSet.missingPunchPenalty !== null && empSet.missingPunchPenalty !== undefined
-          ? Boolean(empSet.missingPunchPenalty)
+
+      if (p.employee) {
+        const empAny = p.employee as any;
+        empAny.missingPunchPenalty = empAny.missingPunchPenalty !== null && empAny.missingPunchPenalty !== undefined
+          ? Boolean(empAny.missingPunchPenalty)
           : true;
-        (p.employee as any).sandwichRule = Boolean(empSet.sandwichRule);
-        (p.employee as any).ptApplicable = empSet.ptApplicable !== null && empSet.ptApplicable !== undefined
-          ? Boolean(empSet.ptApplicable)
+        empAny.sandwichRule = Boolean(empAny.sandwichRule);
+        empAny.ptApplicable = empAny.ptApplicable !== null && empAny.ptApplicable !== undefined
+          ? Boolean(empAny.ptApplicable)
           : true;
       }
-    }
-  } catch (e) {
-    console.warn('Could not query raw sudden leave penalties and waivers:', e);
-  }
 
-  // Precompute leaveBalance for each payroll record
-  try {
-      const empIds = payrolls.map((p) => p.employeeId);
-      const allPayrolls = await prisma.monthlyPayroll.findMany({
-        where: { employeeId: { in: empIds } },
-        select: { id: true, employeeId: true, month: true, year: true, paidLeaveAdjustment: true },
-      });
-      const payrollsByEmp = new Map<string, typeof allPayrolls>();
-      for (const rec of allPayrolls) {
-        const list = payrollsByEmp.get(rec.employeeId) || [];
-        list.push(rec);
-        payrollsByEmp.set(rec.employeeId, list);
-      }
+      const joiningDate = p.employee?.joiningDate ? new Date(p.employee.joiningDate) : null;
+      const basicSalary = Number(p.basicSalary || 0);
+      const openingPaidLeavesUsed = Math.min(6, Math.max(0, Number((p.employee as any)?.openingPaidLeavesUsed ?? 0)));
+      const empPayrollList = payrollsByEmp.get(p.employeeId) || [];
 
-      for (const p of payrolls) {
-        const joiningDate = p.employee?.joiningDate ? new Date(p.employee.joiningDate) : null;
-        const basicSalary = Number(p.basicSalary || 0);
-        const openingPaidLeavesUsed = Math.min(6, Math.max(0, Number((p.employee as any)?.openingPaidLeavesUsed ?? 0)));
-        const empPayrollList = payrollsByEmp.get(p.employeeId) || [];
+      let tenureMonths = 12;
+      let usedInFirst6Months = 0;
+      if (joiningDate) {
+        const jYear = joiningDate.getUTCFullYear();
+        const jMonth = joiningDate.getUTCMonth() + 1;
+        tenureMonths = (year - jYear) * 12 + (month - jMonth);
+        if (tenureMonths < 0) tenureMonths = 0;
 
-        let tenureMonths = 12;
-        let usedInFirst6Months = 0;
-        if (joiningDate) {
-          const jYear = joiningDate.getUTCFullYear();
-          const jMonth = joiningDate.getUTCMonth() + 1;
-          tenureMonths = (year - jYear) * 12 + (month - jMonth);
-          if (tenureMonths < 0) tenureMonths = 0;
-
-          const startMonthAbs = jYear * 12 + jMonth;
-          const first6EndAbs = startMonthAbs + 5;
-          usedInFirst6Months = empPayrollList
-            .filter((item) => item.id !== p.id && (item.year * 12 + item.month) >= startMonthAbs && (item.year * 12 + item.month) <= first6EndAbs)
-            .reduce((sum, item) => sum + Number(item.paidLeaveAdjustment || 0), 0);
-        }
-
-        const annualTotal = 6;
-        const unlocked6MonthBonus = tenureMonths >= 6;
-        const is1YearCompleted = tenureMonths >= 12;
-        const empYearIndex = Math.floor(tenureMonths / 12);
-        const jYear = joiningDate ? joiningDate.getUTCFullYear() : year;
-        const jMonth = joiningDate ? joiningDate.getUTCMonth() + 1 : 1;
-        const currentEmpYearStartAbs = jYear * 12 + jMonth + empYearIndex * 12;
-        const currentEmpYearEndAbs = currentEmpYearStartAbs + 11;
-
-        const payrollUsedThisYear = empPayrollList
-          .filter((item) => item.id !== p.id && (item.year * 12 + item.month) >= currentEmpYearStartAbs && (item.year * 12 + item.month) <= currentEmpYearEndAbs)
+        const startMonthAbs = jYear * 12 + jMonth;
+        const first6EndAbs = startMonthAbs + 5;
+        usedInFirst6Months = empPayrollList
+          .filter((item) => item.id !== p.id && (item.year * 12 + item.month) >= startMonthAbs && (item.year * 12 + item.month) <= first6EndAbs)
           .reduce((sum, item) => sum + Number(item.paidLeaveAdjustment || 0), 0);
-
-        const usedThisYear = payrollUsedThisYear + openingPaidLeavesUsed;
-        const eligibleQuota = tenureMonths < 6 ? 0 : (tenureMonths < 12 ? 3 : 6);
-        const remainingAnnual = Math.max(0, eligibleQuota - usedThisYear);
-
-        let blockNumber = 0;
-        let periodLabel = 'Months 1–6 (Probation)';
-        let maxForThisMonth = 0;
-
-        if (tenureMonths < 6) {
-          blockNumber = 0;
-          periodLabel = 'Months 1–6 (Probation)';
-          maxForThisMonth = 0;
-        } else if (tenureMonths >= 6 && tenureMonths < 12) {
-          blockNumber = 1;
-          periodLabel = 'Months 7–12 (3 Eligible)';
-          maxForThisMonth = remainingAnnual;
-        } else {
-          blockNumber = 2;
-          periodLabel = '12+ Months (All 6 Eligible)';
-          maxForThisMonth = remainingAnnual;
-        }
-
-        const perDaySalary = basicSalary > 0 ? (basicSalary / 30) : 0;
-        const encashmentAmount = is1YearCompleted && remainingAnnual > 0
-          ? Math.round(remainingAnnual * perDaySalary * 100) / 100
-          : 0;
-
-        const eligible3FromLabel = joiningDate ? formatMonthOffsetLabel(jYear, jMonth, 6) : undefined;
-        const eligible6FromLabel = joiningDate ? formatMonthOffsetLabel(jYear, jMonth, 12) : undefined;
-
-        (p as any).leaveBalance = {
-          annualTotal,
-          usedThisYear,
-          payrollUsedThisYear,
-          openingPaidLeavesUsed,
-          remainingAnnual,
-          usedInPeriod: usedThisYear,
-          usedInFirst6Months,
-          tenureMonths,
-          blockNumber,
-          unlocked6MonthBonus,
-          is1YearCompleted,
-          encashmentAmount,
-          maxForThisMonth,
-          periodLabel,
-          eligible3FromLabel,
-          eligible6FromLabel,
-        };
       }
-    } catch (e) {
-      console.warn('Could not precompute leave balances in getPayrollData:', e);
+
+      const annualTotal = 6;
+      const unlocked6MonthBonus = tenureMonths >= 6;
+      const is1YearCompleted = tenureMonths >= 12;
+      const empYearIndex = Math.floor(tenureMonths / 12);
+      const jYear = joiningDate ? joiningDate.getUTCFullYear() : year;
+      const jMonth = joiningDate ? joiningDate.getUTCMonth() + 1 : 1;
+      const currentEmpYearStartAbs = jYear * 12 + jMonth + empYearIndex * 12;
+      const currentEmpYearEndAbs = currentEmpYearStartAbs + 11;
+
+      const payrollUsedThisYear = empPayrollList
+        .filter((item) => item.id !== p.id && (item.year * 12 + item.month) >= currentEmpYearStartAbs && (item.year * 12 + item.month) <= currentEmpYearEndAbs)
+        .reduce((sum, item) => sum + Number(item.paidLeaveAdjustment || 0), 0);
+
+      const usedThisYear = payrollUsedThisYear + openingPaidLeavesUsed;
+      const eligibleQuota = tenureMonths < 6 ? 0 : (tenureMonths < 12 ? 3 : 6);
+      const remainingAnnual = Math.max(0, eligibleQuota - usedThisYear);
+
+      let blockNumber = 0;
+      let periodLabel = 'Months 1–6 (Probation)';
+      let maxForThisMonth = 0;
+
+      if (tenureMonths < 6) {
+        blockNumber = 0;
+        periodLabel = 'Months 1–6 (Probation)';
+        maxForThisMonth = 0;
+      } else if (tenureMonths >= 6 && tenureMonths < 12) {
+        blockNumber = 1;
+        periodLabel = 'Months 7–12 (3 Eligible)';
+        maxForThisMonth = remainingAnnual;
+      } else {
+        blockNumber = 2;
+        periodLabel = '12+ Months (All 6 Eligible)';
+        maxForThisMonth = remainingAnnual;
+      }
+
+      const perDaySalary = basicSalary > 0 ? (basicSalary / 30) : 0;
+      const encashmentAmount = is1YearCompleted && remainingAnnual > 0
+        ? Math.round(remainingAnnual * perDaySalary * 100) / 100
+        : 0;
+
+      const eligible3FromLabel = joiningDate ? formatMonthOffsetLabel(jYear, jMonth, 6) : undefined;
+      const eligible6FromLabel = joiningDate ? formatMonthOffsetLabel(jYear, jMonth, 12) : undefined;
+
+      (p as any).leaveBalance = {
+        annualTotal,
+        usedThisYear,
+        payrollUsedThisYear,
+        openingPaidLeavesUsed,
+        remainingAnnual,
+        usedInPeriod: usedThisYear,
+        usedInFirst6Months,
+        tenureMonths,
+        blockNumber,
+        unlocked6MonthBonus,
+        is1YearCompleted,
+        encashmentAmount,
+        maxForThisMonth,
+        periodLabel,
+        eligible3FromLabel,
+        eligible6FromLabel,
+      };
     }
+  }
 
     // Dashboard stats
   const stats = {
