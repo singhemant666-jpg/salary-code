@@ -205,11 +205,24 @@ export async function getWhatsAppSettings(): Promise<WhatsAppSettings> {
   return settings;
 }
 
+const GUPSHUP_TIMEOUT_MS = 12000;
+
+export interface GupshupApiResult {
+  success: boolean;
+  message: string;
+  data?: any;
+  statusCode?: number;
+}
+
 /**
  * Send raw WhatsApp text message via Gupshup API
  */
-export async function sendGupshupWhatsApp(toMobile: string, messageText: string): Promise<{ success: boolean; message: string; data?: any }> {
-  const settings = await getWhatsAppSettings();
+export async function sendGupshupWhatsApp(
+  toMobile: string,
+  messageText: string,
+  preloadedSettings?: WhatsAppSettings
+): Promise<GupshupApiResult> {
+  const settings = preloadedSettings ?? await getWhatsAppSettings();
 
   if (!settings.enabled) {
     return { success: false, message: 'WhatsApp notifications are disabled in settings.' };
@@ -243,17 +256,19 @@ export async function sendGupshupWhatsApp(toMobile: string, messageText: string)
         'apikey': settings.apiKey,
       },
       body: params.toString(),
+      signal: AbortSignal.timeout(GUPSHUP_TIMEOUT_MS),
     });
 
     const resData = await response.json().catch(() => ({}));
 
     if (response.ok && (resData.status === 'submitted' || resData.status === 'success')) {
-      return { success: true, message: 'WhatsApp message sent successfully via Gupshup!', data: resData };
+      return { success: true, message: 'WhatsApp message sent successfully via Gupshup!', data: resData, statusCode: response.status };
     } else {
       return {
         success: false,
         message: resData.message || resData.error || `Gupshup API returned status ${response.status}`,
         data: resData,
+        statusCode: response.status,
       };
     }
   } catch (error: any) {
@@ -275,9 +290,10 @@ export async function sendGupshupTemplate(
   toMobile: string,
   templateId: string,
   paramsList: string[],
-  mediaHeader?: GupshupMediaHeader
-): Promise<{ success: boolean; message: string; data?: any }> {
-  const settings = await getWhatsAppSettings();
+  mediaHeader?: GupshupMediaHeader,
+  preloadedSettings?: WhatsAppSettings
+): Promise<GupshupApiResult> {
+  const settings = preloadedSettings ?? await getWhatsAppSettings();
 
   if (!settings.enabled) {
     return { success: false, message: 'WhatsApp notifications are disabled in settings.' };
@@ -336,17 +352,19 @@ export async function sendGupshupTemplate(
         'apikey': settings.apiKey,
       },
       body: params.toString(),
+      signal: AbortSignal.timeout(GUPSHUP_TIMEOUT_MS),
     });
 
     const resData = await response.json().catch(() => ({}));
 
     if (response.ok && (resData.status === 'submitted' || resData.status === 'success')) {
-      return { success: true, message: 'WhatsApp Template Message sent successfully via Gupshup!', data: resData };
+      return { success: true, message: 'WhatsApp Template Message sent successfully via Gupshup!', data: resData, statusCode: response.status };
     } else {
       return {
         success: false,
         message: resData.message || resData.error || `Gupshup API returned status ${response.status}`,
         data: resData,
+        statusCode: response.status,
       };
     }
   } catch (error: any) {
@@ -361,9 +379,10 @@ export async function sendGupshupWhatsAppDocument(
   toMobile: string,
   documentUrl: string,
   filename: string,
-  caption?: string
-): Promise<{ success: boolean; message: string; data?: any }> {
-  const settings = await getWhatsAppSettings();
+  caption?: string,
+  preloadedSettings?: WhatsAppSettings
+): Promise<GupshupApiResult> {
+  const settings = preloadedSettings ?? await getWhatsAppSettings();
 
   if (!settings.enabled) {
     return { success: false, message: 'WhatsApp notifications are disabled in settings.' };
@@ -404,17 +423,19 @@ export async function sendGupshupWhatsAppDocument(
         'apikey': settings.apiKey,
       },
       body: params.toString(),
+      signal: AbortSignal.timeout(GUPSHUP_TIMEOUT_MS),
     });
 
     const resData = await response.json().catch(() => ({}));
 
     if (response.ok && (resData.status === 'submitted' || resData.status === 'success')) {
-      return { success: true, message: 'WhatsApp PDF document sent successfully via Gupshup!', data: resData };
+      return { success: true, message: 'WhatsApp PDF document sent successfully via Gupshup!', data: resData, statusCode: response.status };
     } else {
       return {
         success: false,
         message: resData.message || resData.error || `Gupshup API returned status ${response.status}`,
         data: resData,
+        statusCode: response.status,
       };
     }
   } catch (error: any) {

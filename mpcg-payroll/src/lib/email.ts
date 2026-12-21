@@ -48,17 +48,53 @@ export async function getSMTPSettings(): Promise<SMTPSettings> {
   return settings;
 }
 
+let cachedTransporter: nodemailer.Transporter | null = null;
+let cachedTransporterKey = '';
+
+function buildTransporterKey(settings: SMTPSettings): string {
+  const secure = settings.port === 465 || settings.secure;
+  return `${settings.host}|${settings.port}|${secure}|${settings.user}|${settings.pass}`;
+}
+
 /**
- * Create Nodemailer Transporter
+ * Close and clear the pooled SMTP transporter (e.g. after SMTP settings are updated)
  */
-export async function createEmailTransporter() {
-  const settings = await getSMTPSettings();
+export function resetEmailTransporter(): void {
+  if (cachedTransporter) {
+    try {
+      cachedTransporter.close();
+    } catch {}
+    cachedTransporter = null;
+    cachedTransporterKey = '';
+  }
+}
+
+/**
+ * Create or reuse a pooled Nodemailer Transporter
+ */
+export async function createEmailTransporter(preloadedSettings?: SMTPSettings) {
+  const settings = preloadedSettings ?? await getSMTPSettings();
 
   if (!settings.user || !settings.pass) {
     throw new Error('SMTP credentials (user/password) are not configured in settings.');
   }
 
-  return nodemailer.createTransport({
+  const key = buildTransporterKey(settings);
+  if (cachedTransporter && cachedTransporterKey === key) {
+    return cachedTransporter;
+  }
+
+  if (cachedTransporter) {
+    resetEmailTransporter();
+  }
+
+  cachedTransporter = nodemailer.createTransport({
+    pool: true,
+    maxConnections: 3,
+    maxMessages: 100,
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 25000,
     host: settings.host,
     port: settings.port,
     secure: settings.port === 465 || settings.secure,
@@ -67,6 +103,9 @@ export async function createEmailTransporter() {
       pass: settings.pass,
     },
   });
+  cachedTransporterKey = key;
+
+  return cachedTransporter;
 }
 
 export interface SalarySlipEmailParams {
@@ -88,17 +127,25 @@ export interface SalarySlipEmailParams {
   fileName: string;
 }
 
+export interface SendSalarySlipEmailOptions {
+  settings?: SMTPSettings;
+  transporter?: nodemailer.Transporter;
+}
+
 /**
  * Send Salary Slip Email with PDF attachment and company logo
  */
-export async function sendSalarySlipEmail(params: SalarySlipEmailParams): Promise<{ success: boolean; message: string }> {
+export async function sendSalarySlipEmail(
+  params: SalarySlipEmailParams,
+  options?: SendSalarySlipEmailOptions
+): Promise<{ success: boolean; message: string }> {
   if (!params.employeeEmail || params.employeeEmail.trim() === '') {
     return { success: false, message: `Employee "${params.employeeName}" does not have an email address.` };
   }
 
   try {
-    const settings = await getSMTPSettings();
-    const transporter = await createEmailTransporter();
+    const settings = options?.settings ?? await getSMTPSettings();
+    const transporter = options?.transporter ?? await createEmailTransporter(settings);
 
     const logoUrl = 'https://mypainclinicglobal.com/wp-content/uploads/2025/08/logo-mpc.jpg';
 

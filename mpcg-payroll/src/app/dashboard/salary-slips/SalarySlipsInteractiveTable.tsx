@@ -181,13 +181,16 @@ export default function SalarySlipsInteractiveTable({
 
     if (res.success) {
       const timestamp = new Date().toLocaleString('en-IN');
-      setLocalDeliveryStatus((prev) => {
-        const next = { ...prev };
-        for (const id of targetIds) {
-          next[id] = { ...next[id], emailSentAt: timestamp };
-        }
-        return next;
-      });
+      const sentIds = (res as { sentIds?: string[] }).sentIds ?? targetIds;
+      if (sentIds.length > 0) {
+        setLocalDeliveryStatus((prev) => {
+          const next = { ...prev };
+          for (const id of sentIds) {
+            next[id] = { ...next[id], emailSentAt: timestamp };
+          }
+          return next;
+        });
+      }
 
       setModalResult({
         type: 'success',
@@ -218,17 +221,22 @@ export default function SalarySlipsInteractiveTable({
     const baseUrl = window.location.origin;
     const res = await sendSalarySlipWhatsAppAPI(slip.payrollId, baseUrl);
 
-    // Record that WhatsApp dispatch was triggered
-    await recordSalarySlipWhatsAppSent(slip.payrollId, slip.employee.mobile || undefined);
-    const timestamp = new Date().toLocaleString('en-IN');
-    setLocalDeliveryStatus((prev) => ({
-      ...prev,
-      [slip.payrollId]: { ...prev[slip.payrollId], whatsappSentAt: timestamp },
-    }));
-
-    // Only redirect/open WhatsApp Web if automated API was NOT sent (e.g. manual fallback or disabled API)
-    if (!res.sentViaApi && res.whatsappUrl) {
-      window.open(res.whatsappUrl, '_blank');
+    if (res.sentViaApi) {
+      // Server already persisted delivery status + audit log on API success
+      const timestamp = new Date().toLocaleString('en-IN');
+      setLocalDeliveryStatus((prev) => ({
+        ...prev,
+        [slip.payrollId]: { ...prev[slip.payrollId], whatsappSentAt: timestamp },
+      }));
+    } else if (res.whatsappUrl) {
+      // Manual WhatsApp Web fallback: record dispatch once and open share link
+      window.open(res.whatsappUrl, '_blank', 'noopener,noreferrer');
+      await recordSalarySlipWhatsAppSent(slip.payrollId, slip.employee.mobile || undefined);
+      const timestamp = new Date().toLocaleString('en-IN');
+      setLocalDeliveryStatus((prev) => ({
+        ...prev,
+        [slip.payrollId]: { ...prev[slip.payrollId], whatsappSentAt: timestamp },
+      }));
     }
 
     setModalResult({
@@ -239,7 +247,9 @@ export default function SalarySlipsInteractiveTable({
     });
 
     setSendingId(null);
-    router.refresh();
+    if (res.sentViaApi || res.whatsappUrl) {
+      router.refresh();
+    }
   };
 
   return (
@@ -797,7 +807,7 @@ export default function SalarySlipsInteractiveTable({
                           }
                         >
                           <MessageSquare size={14} style={{ color: '#22c55e' }} />
-                          {whatsappSentAt ? '✓ WhatsApp' : 'WhatsApp'}
+                          {isSendingThis ? 'Sending...' : whatsappSentAt ? '✓ WhatsApp' : 'WhatsApp'}
                         </button>
 
                         <button

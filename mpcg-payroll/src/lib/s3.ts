@@ -18,28 +18,40 @@ const region =
   process.env.AWS_DEFAULT_REGION ||
   'ap-south-1';
 
+let cachedS3Client: S3Client | null = null;
+let cachedS3ConfigKey = '';
+
 function getS3Client(): S3Client | null {
   if (!bucketName) return null;
 
-  const accessKeyId = process.env.AWS_ACCESS_KEY_ID;
-  const secretAccessKey = process.env.AWS_SECRET_ACCESS_KEY;
+  const accessKeyId = process.env.AWS_ACCESS_KEY_ID?.trim() || '';
+  const secretAccessKey = process.env.AWS_SECRET_ACCESS_KEY?.trim() || '';
+  const endpoint = process.env.AWS_S3_ENDPOINT?.trim() || '';
+  const configKey = `${bucketName}|${region}|${accessKeyId}|${secretAccessKey}|${endpoint}`;
+
+  if (cachedS3Client && cachedS3ConfigKey === configKey) {
+    return cachedS3Client;
+  }
 
   if (accessKeyId && secretAccessKey) {
-    return new S3Client({
+    cachedS3Client = new S3Client({
       region,
       credentials: {
-        accessKeyId: accessKeyId.trim(),
-        secretAccessKey: secretAccessKey.trim(),
+        accessKeyId,
+        secretAccessKey,
       },
-      ...(process.env.AWS_S3_ENDPOINT ? { endpoint: process.env.AWS_S3_ENDPOINT } : {}),
+      ...(endpoint ? { endpoint } : {}),
+    });
+  } else {
+    // Fallback: Default AWS credential chain (e.g. EC2 IAM Instance Profile / Role)
+    cachedS3Client = new S3Client({
+      region,
+      ...(endpoint ? { endpoint } : {}),
     });
   }
 
-  // Fallback: Default AWS credential chain (e.g. EC2 IAM Instance Profile / Role)
-  return new S3Client({
-    region,
-    ...(process.env.AWS_S3_ENDPOINT ? { endpoint: process.env.AWS_S3_ENDPOINT } : {}),
-  });
+  cachedS3ConfigKey = configKey;
+  return cachedS3Client;
 }
 
 export function isS3Configured(): boolean {
