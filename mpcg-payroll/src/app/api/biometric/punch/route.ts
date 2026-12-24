@@ -1,10 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getCachedPayrollSetting } from '@/lib/settings-cache';
-import { safeEqual } from '@/lib/secret-utils';
 import { sendAttendanceWhatsAppNotification } from '@/lib/whatsapp';
-
-let warnedUnsetBiometricSecret = false;
 
 /**
  * Real-Time Biometric Webhook / Push API Endpoint
@@ -57,16 +54,13 @@ function extractBiometricIdFromItem(item: any): string {
 
 export async function POST(req: NextRequest) {
   try {
-    // 1. Verify API Key security (timing-safe x-api-key header check — cached 15s)
+    // 1. Verify API Key security (Optional x-api-key header check — cached 15s)
     const apiKey = req.headers.get('x-api-key');
-    const secretValue = (process.env.BIOMETRIC_API_SECRET?.trim()) || (await getCachedPayrollSetting('biometric_api_secret'));
+    const secretValue = await getCachedPayrollSetting('biometric_api_secret');
     if (secretValue && secretValue.trim() !== '') {
-      if (!safeEqual(apiKey, secretValue.trim())) {
+      if (apiKey !== secretValue.trim()) {
         return NextResponse.json({ error: 'Unauthorized: Invalid x-api-key' }, { status: 401 });
       }
-    } else if (!warnedUnsetBiometricSecret) {
-      warnedUnsetBiometricSecret = true;
-      console.warn('[SECURITY] biometric_api_secret is not configured for /api/biometric/punch. Configure it in DB or BIOMETRIC_API_SECRET env var to restrict webhook pushes.');
     }
 
     // Try to parse body from multiple formats: JSON, form-encoded, query params

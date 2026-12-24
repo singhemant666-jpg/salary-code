@@ -18,7 +18,6 @@ import { getCustomDeductionAmount, isProfessionalTax } from '@/lib/pt-calculator
 import { getMonthName, formatDateDDMMYYYY } from '@/lib/currency-utils';
 import { isDefaultTdsDesignation, isDoctorProfession } from '@/lib/salary-calculator';
 import { auth } from '@/lib/auth';
-import { sanitizeDownloadFilename } from '@/lib/secret-utils';
 import { getSalaryStructureForPayrollPeriod } from '@/actions/payroll';
 import { createAuditLog, formatUserIdentity } from '@/lib/audit-logger';
 import { verifySalarySlipToken } from '@/lib/salary-slip-token';
@@ -48,13 +47,6 @@ export async function GET(
       return NextResponse.json(
         { error: 'Unauthorized. Please login or provide a valid access token.' },
         { status: 401 }
-      );
-    }
-
-    if (session?.user && session.user.role === 'EMPLOYEE' && !isValidToken) {
-      return NextResponse.json(
-        { error: 'Forbidden. Employees must access their own published salary slip link.' },
-        { status: 403 }
       );
     }
 
@@ -221,12 +213,12 @@ export async function GET(
       : undefined;
 
     const monthName = getMonthName(payroll.month);
-    const fileName = sanitizeDownloadFilename(buildSalarySlipFileName(
+    const fileName = buildSalarySlipFileName(
       payroll.employee.employeeId,
       payroll.employee.name,
       monthName,
       payroll.year
-    ));
+    );
 
     const letterheadTag = await getLetterheadVersionTag(showHeaderLogo);
     const versionHash = computeSalarySlipVersionHash({

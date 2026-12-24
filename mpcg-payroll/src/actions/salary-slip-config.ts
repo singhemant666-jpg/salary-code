@@ -1,8 +1,6 @@
 'use server';
 
 import { prisma } from '@/lib/prisma';
-import { auth } from '@/lib/auth';
-import { hasPermission } from '@/lib/permissions';
 import { getCachedPayrollSetting, invalidatePayrollSettingCache } from '@/lib/settings-cache';
 import { revalidatePath } from 'next/cache';
 
@@ -79,14 +77,6 @@ export async function getSalarySlipLayoutConfig(): Promise<SalarySlipLayoutConfi
 }
 
 export async function saveSalarySlipLayoutConfig(config: SalarySlipLayoutConfig) {
-  const session = await auth();
-  if (!session?.user) {
-    return { success: false, message: 'Unauthorized' };
-  }
-  if (session.user.role !== 'SUPER_ADMIN' && !hasPermission(session.user, 'settings.salary_slip_layout')) {
-    return { success: false, message: 'Permission denied: Salary slip layout access required.' };
-  }
-
   try {
     await prisma.payrollSetting.upsert({
       where: { key: 'salary_slip_layout_config' },

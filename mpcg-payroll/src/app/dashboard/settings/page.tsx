@@ -25,7 +25,6 @@ interface SettingsData {
   realtime_company_code?: string;
   realtime_username?: string;
   realtime_password?: string;
-  has_realtime_password?: string;
 }
 
 export default function SettingsPage() {
@@ -83,9 +82,6 @@ export default function SettingsPage() {
     });
 
     const result = await savePayrollSettings(formData);
-    if (result.success && settings.realtime_password && settings.realtime_password.trim() !== '') {
-      setSettings((prev) => ({ ...prev, realtime_password: '', has_realtime_password: 'true' }));
-    }
     setMessage(result.message);
     setSaving(false);
   };
@@ -424,8 +420,7 @@ export default function SettingsPage() {
               <input
                 type="password"
                 className="form-input"
-                placeholder={settings.has_realtime_password === 'true' ? '•••••••• (Saved securely — leave blank to keep current password)' : 'Admin password'}
-                autoComplete="new-password"
+                placeholder="Admin password"
                 value={(settings as any).realtime_password || ''}
                 onChange={e => setSettings({...settings, realtime_password: e.target.value} as any)}
               />

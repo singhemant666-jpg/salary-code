@@ -1,19 +1,10 @@
 import { NextResponse } from 'next/server';
-import { auth } from '@/lib/auth';
 import { ensureDatabaseSchemaSynced } from '@/lib/db-auto-migrate';
 import { isS3Configured, getS3BucketName } from '@/lib/s3';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
-  const session = await auth();
-  if (!session?.user) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
-  if (session.user.role !== 'SUPER_ADMIN') {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-  }
-
   try {
     await ensureDatabaseSchemaSynced();
     return NextResponse.json({

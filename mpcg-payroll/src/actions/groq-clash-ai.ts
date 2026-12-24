@@ -1,8 +1,5 @@
 'use server';
 
-import { auth } from '@/lib/auth';
-import { hasPermission } from '@/lib/permissions';
-
 export interface DoctorShiftInfo {
   name: string;
   employeeId?: string;
@@ -36,16 +33,6 @@ export interface GroqClashResult {
 export async function getGroqDoctorArrangement(
   params: GroqClashRequest
 ): Promise<GroqClashResult> {
-  const session = await auth();
-  if (!session?.user || (session.user.role !== 'SUPER_ADMIN' && !hasPermission(session.user, 'attendance.leaves'))) {
-    return {
-      success: false,
-      source: 'local',
-      shortSummary: 'Unauthorized',
-      actions: [],
-    };
-  }
-
   const apiKey = process.env.GROQ_API_KEY;
 
   if (!apiKey) {

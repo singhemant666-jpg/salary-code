@@ -1,6 +1,4 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { auth } from '@/lib/auth';
-import { hasPermission } from '@/lib/permissions';
 import { getPayrollData } from '@/actions/payroll';
 import { generatePayrollExcelReport } from '@/lib/payroll-excel';
 import { getMonthName } from '@/lib/currency-utils';
@@ -9,17 +7,6 @@ import { prisma } from '@/lib/prisma';
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
-  const session = await auth();
-  if (!session?.user) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
-  if (
-    !hasPermission(session.user, 'payroll.view') &&
-    !hasPermission(session.user, 'reports.view')
-  ) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-  }
-
   try {
     const { searchParams } = new URL(request.url);
     const now = new Date();

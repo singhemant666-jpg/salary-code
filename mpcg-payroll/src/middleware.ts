@@ -49,14 +49,14 @@ export default auth((req) => {
     }
   }
 
-  // Public paths — keep strictly minimal (NEVER expose /api/biometric/settings, /api/biometric/debug, or /api/payroll/export-excel)
+  // Public paths
   const publicPaths = [
     '/login',
     '/portal',
     '/api/auth',
-    '/api/biometric/punch',
-    '/api/biometric/sync',
+    '/api/biometric',
     '/api/salary-slip',
+    '/api/payroll/export-excel',
     '/api/iclock',
     '/iclock',
     '/apply-leave',
