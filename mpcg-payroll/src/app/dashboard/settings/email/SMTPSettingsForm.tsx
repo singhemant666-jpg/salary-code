@@ -5,8 +5,15 @@ import { saveSMTPSettings, testSMTPConnection } from '@/actions/salary-slip-emai
 import { SMTPSettings } from '@/lib/email';
 import { Mail, Server, Lock, User, Send, CheckCircle, Save, AlertCircle } from 'lucide-react';
 
-export default function SMTPSettingsForm({ initialConfig }: { initialConfig: SMTPSettings }) {
+export default function SMTPSettingsForm({
+  initialConfig,
+  hasSavedPassword = false,
+}: {
+  initialConfig: SMTPSettings;
+  hasSavedPassword?: boolean;
+}) {
   const [config, setConfig] = useState<SMTPSettings>(initialConfig);
+  const [hasPass, setHasPass] = useState<boolean>(hasSavedPassword);
   const [saving, setSaving] = useState(false);
   const [testEmail, setTestEmail] = useState('');
   const [testing, setTesting] = useState(false);
@@ -24,6 +31,10 @@ export default function SMTPSettingsForm({ initialConfig }: { initialConfig: SMT
 
     const result = await saveSMTPSettings(config);
     if (result.success) {
+      if (config.pass && config.pass.trim() !== '') {
+        setHasPass(true);
+      }
+      setConfig((prev) => ({ ...prev, pass: '' }));
       setStatusMessage({ type: 'success', text: result.message });
     } else {
       setStatusMessage({ type: 'error', text: result.message });
@@ -116,7 +127,8 @@ export default function SMTPSettingsForm({ initialConfig }: { initialConfig: SMT
                 className="form-input"
                 value={config.pass}
                 onChange={(e) => handleChange('pass', e.target.value)}
-                placeholder="Enter password or leave blank if set in .env"
+                placeholder={hasPass ? '•••••••• (Saved securely — leave blank to keep current password)' : 'Enter password or leave blank if set in .env'}
+                autoComplete="new-password"
               />
               <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', marginTop: '0.25rem', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
                 <Lock size={12} style={{ color: '#10b981' }} />

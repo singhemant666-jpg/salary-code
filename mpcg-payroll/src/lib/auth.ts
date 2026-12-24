@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import bcrypt from 'bcryptjs';
 
 import { parsePermissions } from '@/lib/permissions';
+import { getEnvSecret } from '@/lib/secret-utils';
 
 interface CachedSessionUser {
   role: 'SUPER_ADMIN' | 'HR_ADMIN' | 'ACCOUNTANT' | 'EMPLOYEE';
@@ -199,6 +200,6 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   pages: {
     signIn: '/login',
   },
-  secret: process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET || 'mpcg-payroll-secret-key-change-in-production-2026',
+  secret: getEnvSecret(['AUTH_SECRET', 'NEXTAUTH_SECRET'], 'nextauth-secret'),
   trustHost: true,
 });

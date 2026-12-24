@@ -1,25 +1,72 @@
 'use server';
 
 import { prisma } from '@/lib/prisma';
+import { auth } from '@/lib/auth';
+import { hasPermission } from '@/lib/permissions';
+import { isMaskedOrBlank } from '@/lib/secret-utils';
 import { revalidatePath } from 'next/cache';
 import { invalidatePayrollSettingCache } from '@/lib/settings-cache';
-import { getWhatsAppSettings, sendGupshupWhatsApp, WhatsAppSettings } from '@/lib/whatsapp';
+import { getWhatsAppSettings, WhatsAppSettings } from '@/lib/whatsapp';
 
-export async function fetchWhatsAppConfig(): Promise<WhatsAppSettings> {
-  return getWhatsAppSettings();
+async function requireNotificationAccess() {
+  const session = await auth();
+  if (!session?.user) return { ok: false as const, message: 'Unauthorized' };
+  if (session.user.role !== 'SUPER_ADMIN' && !hasPermission(session.user, 'settings.notifications')) {
+    return { ok: false as const, message: 'Permission denied: Notification settings access required.' };
+  }
+  return { ok: true as const, session };
+}
+
+export async function fetchWhatsAppConfig(): Promise<WhatsAppSettings & { hasApiKey?: boolean }> {
+  const check = await requireNotificationAccess();
+  if (!check.ok) {
+    throw new Error(check.message);
+  }
+  const config = await getWhatsAppSettings();
+  return {
+    ...config,
+    apiKey: '',
+    hasApiKey: Boolean(config.apiKey && config.apiKey.trim() !== ''),
+  };
 }
 
 export async function saveWhatsAppConfig(config: WhatsAppSettings) {
+  const check = await requireNotificationAccess();
+  if (!check.ok) {
+    return { success: false, message: check.message };
+  }
+
   try {
+    // Preserve existing stored DB apiKey if user left the password field blank/masked
+    let nextApiKey = (config.apiKey || '').trim();
+    if (isMaskedOrBlank(nextApiKey)) {
+      const existing = await prisma.payrollSetting.findUnique({
+        where: { key: 'whatsapp_gupshup_config' },
+        select: { value: true },
+      });
+      if (existing?.value) {
+        try {
+          const parsed = JSON.parse(existing.value);
+          nextApiKey = String(parsed.apiKey || '');
+        } catch {
+          nextApiKey = '';
+        }
+      } else {
+        nextApiKey = '';
+      }
+    }
+
+    const sanitizedConfig: WhatsAppSettings = { ...config, apiKey: nextApiKey };
+
     await prisma.payrollSetting.upsert({
       where: { key: 'whatsapp_gupshup_config' },
       update: {
-        value: JSON.stringify(config),
+        value: JSON.stringify(sanitizedConfig),
         category: 'whatsapp',
       },
       create: {
         key: 'whatsapp_gupshup_config',
-        value: JSON.stringify(config),
+        value: JSON.stringify(sanitizedConfig),
         category: 'whatsapp',
         description: 'Gupshup WhatsApp API Credentials & Attendance Alert Preferences',
       },
@@ -30,11 +77,16 @@ export async function saveWhatsAppConfig(config: WhatsAppSettings) {
     return { success: true, message: 'WhatsApp Gupshup settings saved successfully!' };
   } catch (error: any) {
     console.error('Failed to save WhatsApp config:', error);
-    return { success: false, message: error.message || 'Failed to save WhatsApp settings' };
+    return { success: false, message: 'Failed to save WhatsApp settings' };
   }
 }
 
 export async function testWhatsAppMessage(targetMobile: string, type: 'LOGIN' | 'LOGOUT' | 'LEAVE' | 'SALARY_SLIP' = 'LOGIN') {
+  const check = await requireNotificationAccess();
+  if (!check.ok) {
+    return { success: false, message: check.message };
+  }
+
   if (!targetMobile) {
     return { success: false, message: 'Please enter a target mobile number to send test message' };
   }

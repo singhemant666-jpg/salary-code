@@ -15,6 +15,7 @@ import path from 'path';
 import type { ActionResult, PayrollSettings, DEFAULT_SETTINGS } from '@/types';
 import { hasPermission } from '@/lib/permissions';
 import { getCachedAllPayrollSettings, invalidatePayrollSettingCache } from '@/lib/settings-cache';
+import { isMaskedOrBlank } from '@/lib/secret-utils';
 
 // ============================================================
 // Get Payroll Settings
@@ -65,6 +66,29 @@ export async function getPayrollSettings(): Promise<PayrollSettings> {
 // Save Payroll Settings
 // ============================================================
 
+const ALLOWED_PAYROLL_SETTING_KEYS = new Set([
+  'standard_working_hours',
+  'half_day_threshold',
+  'late_threshold_minutes',
+  'late_allowed_grace_count',
+  'late_rule_mode',
+  'sudden_leave_allowed_count',
+  'overtime_after_hours',
+  'shift_start_time',
+  'shift_end_time',
+  'weekly_off_days',
+  'lop_calculation_method',
+  'lop_based_on',
+  'overtime_rate_per_hour',
+  'company_name',
+  'company_address',
+  'leave_approval_otp_phone',
+  'realtime_cloud_url',
+  'realtime_company_code',
+  'realtime_username',
+  'realtime_password',
+]);
+
 export async function savePayrollSettings(formData: FormData): Promise<ActionResult> {
   const session = await auth();
   if (!session?.user) return { success: false, message: 'Unauthorized' };
@@ -73,23 +97,34 @@ export async function savePayrollSettings(formData: FormData): Promise<ActionRes
   }
 
   const entries = Object.fromEntries(formData.entries());
+  const sanitizedEntries: Record<string, string> = {};
 
   try {
     for (const [key, value] of Object.entries(entries)) {
+      if (!ALLOWED_PAYROLL_SETTING_KEYS.has(key)) continue;
+      const strVal = String(value);
+      // Preserve existing stored realtime_password when left blank or masked
+      if (key === 'realtime_password' && isMaskedOrBlank(strVal)) continue;
+      sanitizedEntries[key] = strVal;
       await prisma.payrollSetting.upsert({
         where: { key },
-        update: { value: String(value) },
-        create: { key, value: String(value), category: 'payroll' },
+        update: { value: strVal },
+        create: { key, value: strVal, category: 'payroll' },
       });
     }
 
     invalidatePayrollSettingCache();
+    // Redact password from audit log
+    const auditPayload = { ...sanitizedEntries };
+    if ('realtime_password' in auditPayload) {
+      auditPayload.realtime_password = '[REDACTED]';
+    }
     await createAuditLog({
       userId: session.user.id,
       userName: session.user.name,
       action: 'UPDATE',
       entity: 'PayrollSettings',
-      newValue: entries,
+      newValue: auditPayload,
     });
 
     revalidatePath('/dashboard/settings');

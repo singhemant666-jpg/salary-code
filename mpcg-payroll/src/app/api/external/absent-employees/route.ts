@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { auth } from '@/lib/auth';
+import { safeEqual } from '@/lib/secret-utils';
 
 // Enable CORS headers
 const corsHeaders = {
@@ -19,9 +21,10 @@ export async function OPTIONS() {
 }
 
 /**
- * Validate API Key or Bearer Token
+ * Validate API Key / Bearer Token (timing-safe, env-only — no hardcoded keys)
+ * or an authenticated admin session.
  */
-function isAuthorized(req: NextRequest): boolean {
+async function isAuthorized(req: NextRequest): Promise<boolean> {
   const url = new URL(req.url);
   const queryKey = url.searchParams.get('api_key') || url.searchParams.get('token') || url.searchParams.get('key');
   const headerKey = req.headers.get('x-api-key');
@@ -31,22 +34,22 @@ function isAuthorized(req: NextRequest): boolean {
   const providedKey = queryKey || headerKey || bearerKey;
 
   const validKeys = [
-    process.env.EXTERNAL_API_KEY,
-    process.env.AUTH_SECRET,
-    'mpcg_leaves_api_key_2026',
-    'mpcg_api_key_2026_leaves',
-    'mpcg_external_secret_2026',
-  ].filter(Boolean);
+    process.env.EXTERNAL_API_KEY?.trim(),
+    process.env.AUTH_SECRET?.trim(),
+    process.env.NEXTAUTH_SECRET?.trim(),
+  ].filter(Boolean) as string[];
 
-  if (providedKey && validKeys.includes(providedKey)) {
+  if (providedKey && validKeys.some((k) => safeEqual(providedKey, k))) {
     return true;
   }
 
-  // Allow local development calls without token
-  const host = req.headers.get('host') || '';
-  if (host.includes('localhost') || host.includes('127.0.0.1')) {
-    return true;
-  }
+  // Allow authenticated admin dashboard users
+  try {
+    const session = await auth();
+    if (session?.user && session.user.role !== 'EMPLOYEE') {
+      return true;
+    }
+  } catch {}
 
   return false;
 }
@@ -67,7 +70,7 @@ function isAuthorized(req: NextRequest): boolean {
  */
 export async function handleAbsentEmployeesRequest(req: NextRequest) {
   try {
-    if (!isAuthorized(req)) {
+    if (!(await isAuthorized(req))) {
       return NextResponse.json(
         {
           success: false,

@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
+import { hasPermission } from '@/lib/permissions';
+import { sanitizeDownloadFilename } from '@/lib/secret-utils';
 import { prisma } from '@/lib/prisma';
 import { isS3Configured, getFileBufferFromS3 } from '@/lib/s3';
 import fs from 'fs/promises';
@@ -13,6 +15,9 @@ export async function GET(
   const session = await auth();
   if (!session?.user) {
     return new NextResponse('Unauthorized', { status: 401 });
+  }
+  if (!hasPermission(session.user, 'employees.view')) {
+    return new NextResponse('Forbidden', { status: 403 });
   }
 
   const { docId } = await params;
@@ -71,9 +76,10 @@ export async function GET(
 
   // Determine content disposition — inline for images/pdf, attachment for others
   const inlineTypes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png'];
+  const safeFileName = sanitizeDownloadFilename(doc.fileName);
   const disposition = inlineTypes.includes(doc.mimeType)
-    ? `inline; filename="${doc.fileName}"`
-    : `attachment; filename="${doc.fileName}"`;
+    ? `inline; filename="${safeFileName}"`
+    : `attachment; filename="${safeFileName}"`;
 
   return new NextResponse(new Uint8Array(fileBuffer), {
     status: 200,

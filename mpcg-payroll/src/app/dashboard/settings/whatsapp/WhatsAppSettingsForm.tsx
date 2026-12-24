@@ -6,8 +6,15 @@ import { saveWhatsAppConfig, testWhatsAppMessage } from '@/actions/whatsapp-sett
 import { WhatsAppSettings } from '@/lib/whatsapp';
 import { MessageSquare, Key, Phone, CheckCircle, Save, Send, Shield, AlertCircle, ToggleLeft, ToggleRight, Globe } from 'lucide-react';
 
-export default function WhatsAppSettingsForm({ initialConfig }: { initialConfig: WhatsAppSettings }) {
+export default function WhatsAppSettingsForm({
+  initialConfig,
+  hasSavedApiKey = false,
+}: {
+  initialConfig: WhatsAppSettings;
+  hasSavedApiKey?: boolean;
+}) {
   const [config, setConfig] = useState<WhatsAppSettings>(initialConfig);
+  const [hasApiKey, setHasApiKey] = useState<boolean>(hasSavedApiKey);
   const [saving, setSaving] = useState(false);
   const [testMobile, setTestMobile] = useState('');
   const [testing, setTesting] = useState(false);
@@ -51,6 +58,10 @@ export default function WhatsAppSettingsForm({ initialConfig }: { initialConfig:
 
     const result = await saveWhatsAppConfig(config);
     if (result.success) {
+      if (config.apiKey && config.apiKey.trim() !== '') {
+        setHasApiKey(true);
+      }
+      setConfig((prev) => ({ ...prev, apiKey: '' }));
       setStatusMessage({ type: 'success', text: result.message });
       setIsDirty(false);
       router.refresh();
@@ -136,7 +147,8 @@ export default function WhatsAppSettingsForm({ initialConfig }: { initialConfig:
                 className="form-input"
                 value={config.apiKey}
                 onChange={(e) => handleChange('apiKey', e.target.value)}
-                placeholder="Enter Gupshup API Key or leave blank if set in .env"
+                placeholder={hasApiKey ? '•••••••• (Saved securely — leave blank to keep current key)' : 'Enter Gupshup API Key or leave blank if set in .env'}
+                autoComplete="new-password"
               />
               <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', marginTop: '0.25rem', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
                 <Shield size={12} style={{ color: '#10b981' }} />
@@ -302,7 +314,7 @@ export default function WhatsAppSettingsForm({ initialConfig }: { initialConfig:
               <input
                 type="checkbox"
                 checked={config.notifyLogin}
-                onChange={() => {}}
+                onChange={() => { }}
                 style={{ width: '18px', height: '18px', accentColor: '#25D366' }}
               />
               <span>Send WhatsApp Notification on <strong>Login / Check-in</strong></span>
@@ -315,7 +327,7 @@ export default function WhatsAppSettingsForm({ initialConfig }: { initialConfig:
               <input
                 type="checkbox"
                 checked={config.notifyLogout}
-                onChange={() => {}}
+                onChange={() => { }}
                 style={{ width: '18px', height: '18px', accentColor: '#25D366' }}
               />
               <span>Send WhatsApp Notification on <strong>Logout / Check-out</strong></span>
@@ -328,7 +340,7 @@ export default function WhatsAppSettingsForm({ initialConfig }: { initialConfig:
               <input
                 type="checkbox"
                 checked={config.notifyLeaveStatus ?? true}
-                onChange={() => {}}
+                onChange={() => { }}
                 style={{ width: '18px', height: '18px', accentColor: '#25D366' }}
               />
               <span>Send WhatsApp Notification on <strong>Leave Approval / Rejection</strong></span>

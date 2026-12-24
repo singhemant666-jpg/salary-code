@@ -1,10 +1,23 @@
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+
+import { auth } from '@/lib/auth';
+import { hasPermission } from '@/lib/permissions';
+import { redirect } from 'next/navigation';
 import { getWhatsAppSettings } from '@/lib/whatsapp';
 import WhatsAppSettingsForm from './WhatsAppSettingsForm';
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 
 export default async function WhatsAppSettingsPage() {
+  const session = await auth();
+  if (!session?.user) redirect('/login');
+  if (!hasPermission(session.user, 'settings.notifications')) redirect('/dashboard');
+
   const config = await getWhatsAppSettings();
+  const hasApiKey = Boolean(config.apiKey && config.apiKey.trim() !== '');
+  // Never leak the actual Gupshup API key to the browser HTML/JS payload
+  const safeConfig = { ...config, apiKey: '' };
 
   return (
     <div className="animate-fade-in" style={{ padding: '1.5rem 0' }}>
@@ -23,7 +36,7 @@ export default async function WhatsAppSettingsPage() {
         </p>
       </div>
 
-      <WhatsAppSettingsForm initialConfig={config} />
+      <WhatsAppSettingsForm initialConfig={safeConfig} hasSavedApiKey={hasApiKey} />
     </div>
   );
 }

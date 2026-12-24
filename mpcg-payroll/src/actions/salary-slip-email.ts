@@ -28,6 +28,9 @@ import {
 } from '@/lib/salary-slip-version';
 import { revalidatePath } from 'next/cache';
 import { invalidatePayrollSettingCache } from '@/lib/settings-cache';
+import { auth } from '@/lib/auth';
+import { hasPermission } from '@/lib/permissions';
+import { isMaskedOrBlank } from '@/lib/secret-utils';
 import type nodemailer from 'nodemailer';
 import fs from 'fs/promises';
 import path from 'path';
@@ -602,11 +605,40 @@ async function sendSingleSalarySlipEmailInternal(
   }
 }
 
+async function requireSlipDispatchAccess() {
+  const session = await auth();
+  if (!session?.user) return { ok: false as const, message: 'Unauthorized', session: null };
+  if (
+    session.user.role !== 'SUPER_ADMIN' &&
+    !hasPermission(session.user, 'salary_slips.view') &&
+    !hasPermission(session.user, 'payroll.view')
+  ) {
+    return { ok: false as const, message: 'Permission denied: Salary slip access required.', session };
+  }
+  return { ok: true as const, session };
+}
+
+async function requireNotificationSettingsAccess() {
+  const session = await auth();
+  if (!session?.user) return { ok: false as const, message: 'Unauthorized' };
+  if (session.user.role !== 'SUPER_ADMIN' && !hasPermission(session.user, 'settings.notifications')) {
+    return { ok: false as const, message: 'Permission denied: Notification settings access required.' };
+  }
+  return { ok: true as const };
+}
+
 /**
  * Send Salary Slip email to a single employee by payroll ID
  */
 export async function sendSingleSalarySlipEmail(payrollId: string) {
-  return sendSingleSalarySlipEmailInternal(payrollId);
+  const check = await requireSlipDispatchAccess();
+  if (!check.ok) {
+    return { success: false, message: check.message };
+  }
+  return sendSingleSalarySlipEmailInternal(payrollId, {
+    session: check.session,
+    hasPreloadedSession: true,
+  });
 }
 
 /**
@@ -615,6 +647,11 @@ export async function sendSingleSalarySlipEmail(payrollId: string) {
  * - Processes up to 3 emails concurrently while PDF rendering remains strictly single-concurrency via pdf-queue
  */
 export async function sendBulkSalarySlipEmails(payrollIds: string[]) {
+  const check = await requireSlipDispatchAccess();
+  if (!check.ok) {
+    return { success: false, sentCount: 0, sentIds: [] as string[], failCount: 0, skippedCount: 0, message: check.message, errors: [check.message] };
+  }
+
   const uniqueIds = Array.from(new Set((payrollIds || []).filter(Boolean)));
   if (uniqueIds.length === 0) {
     return { success: false, sentCount: 0, sentIds: [] as string[], failCount: 0, skippedCount: 0, message: 'No salary slips selected for emailing.', errors: [] as string[] };
@@ -763,21 +800,56 @@ export async function sendBulkSalarySlipEmails(payrollIds: string[]) {
 /**
  * SMTP Configuration actions
  */
-export async function fetchSMTPSettings(): Promise<SMTPSettings> {
-  return getSMTPSettings();
+export async function fetchSMTPSettings(): Promise<SMTPSettings & { hasPass?: boolean }> {
+  const check = await requireNotificationSettingsAccess();
+  if (!check.ok) {
+    throw new Error(check.message);
+  }
+  const settings = await getSMTPSettings();
+  return {
+    ...settings,
+    pass: '',
+    hasPass: Boolean(settings.pass && settings.pass.trim() !== ''),
+  };
 }
 
 export async function saveSMTPSettings(config: SMTPSettings) {
+  const check = await requireNotificationSettingsAccess();
+  if (!check.ok) {
+    return { success: false, message: check.message };
+  }
+
   try {
+    // Preserve existing stored DB password when left blank or masked
+    let nextPass = (config.pass || '').trim();
+    if (isMaskedOrBlank(nextPass)) {
+      const existing = await prisma.payrollSetting.findUnique({
+        where: { key: 'smtp_email_config' },
+        select: { value: true },
+      });
+      if (existing?.value) {
+        try {
+          const parsed = JSON.parse(existing.value);
+          nextPass = String(parsed.pass || '');
+        } catch {
+          nextPass = '';
+        }
+      } else {
+        nextPass = '';
+      }
+    }
+
+    const sanitizedConfig: SMTPSettings = { ...config, pass: nextPass };
+
     await prisma.payrollSetting.upsert({
       where: { key: 'smtp_email_config' },
       update: {
-        value: JSON.stringify(config),
+        value: JSON.stringify(sanitizedConfig),
         category: 'email',
       },
       create: {
         key: 'smtp_email_config',
-        value: JSON.stringify(config),
+        value: JSON.stringify(sanitizedConfig),
         category: 'email',
         description: 'SMTP Server Settings for Automated Email Notifications',
       },
@@ -789,11 +861,15 @@ export async function saveSMTPSettings(config: SMTPSettings) {
     return { success: true, message: 'SMTP email settings saved successfully!' };
   } catch (error: any) {
     console.error('Failed to save SMTP settings:', error);
-    return { success: false, message: error.message || 'Failed to save SMTP settings' };
+    return { success: false, message: 'Failed to save SMTP settings' };
   }
 }
 
 export async function testSMTPConnection(targetEmail: string) {
+  const check = await requireNotificationSettingsAccess();
+  if (!check.ok) {
+    return { success: false, message: check.message };
+  }
   if (!targetEmail) return { success: false, message: 'Please enter a recipient email for testing' };
 
   try {

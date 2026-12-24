@@ -2,6 +2,7 @@
 
 import { prisma } from '@/lib/prisma';
 import { auth } from '@/lib/auth';
+import { hasPermission } from '@/lib/permissions';
 import { createAuditLog, formatUserIdentity } from '@/lib/audit-logger';
 import { revalidatePath } from 'next/cache';
 
@@ -152,6 +153,10 @@ export async function deleteHoliday(id: string): Promise<ActionResult> {
 }
 
 export async function syncHolidaysToDailyAttendance(): Promise<{ success: boolean; count: number }> {
+  const session = await auth();
+  if (!session?.user || (session.user.role !== 'SUPER_ADMIN' && !hasPermission(session.user, 'settings.holidays'))) {
+    return { success: false, count: 0 };
+  }
   try {
     const holidays = await prisma.holiday.findMany({
       where: { isOptional: false }

@@ -1,6 +1,22 @@
 'use server';
 
 import { prisma } from '@/lib/prisma';
+import { auth } from '@/lib/auth';
+import { hasPermission } from '@/lib/permissions';
+
+async function requireWhatsAppSlipAccess() {
+  const session = await auth();
+  if (!session?.user) return { ok: false as const, message: 'Unauthorized' };
+  if (
+    session.user.role !== 'SUPER_ADMIN' &&
+    !hasPermission(session.user, 'salary_slips.view') &&
+    !hasPermission(session.user, 'payroll.view') &&
+    !hasPermission(session.user, 'settings.notifications')
+  ) {
+    return { ok: false as const, message: 'Permission denied: Salary slip access required.' };
+  }
+  return { ok: true as const };
+}
 import {
   sendGupshupWhatsApp,
   sendGupshupTemplate,
@@ -153,6 +169,10 @@ Thank you!
  * Generate WhatsApp message & click URL for an employee's salary slip
  */
 export async function getSalarySlipWhatsAppInfo(payrollId: string, baseUrl?: string): Promise<WhatsAppSlipInfo> {
+  const check = await requireWhatsAppSlipAccess();
+  if (!check.ok) {
+    return { success: false, message: check.message };
+  }
   const { info } = await loadWhatsAppSlipContext(payrollId, baseUrl);
   return info;
 }
@@ -165,6 +185,10 @@ export async function getSalarySlipWhatsAppInfo(payrollId: string, baseUrl?: str
  * 3. Graceful fallback to raw WhatsApp API or WhatsApp Web
  */
 export async function sendSalarySlipWhatsAppAPI(payrollId: string, baseUrl?: string) {
+  const check = await requireWhatsAppSlipAccess();
+  if (!check.ok) {
+    return { success: false, sentViaApi: false, message: check.message };
+  }
   const { info, settings, payroll } = await loadWhatsAppSlipContext(payrollId, baseUrl);
   if (!info.success || !info.mobile || !info.messageText || !info.slipUrl || !payroll || !settings) {
     return { success: false, sentViaApi: false, message: info.message || 'Could not retrieve employee WhatsApp information' };
@@ -390,5 +414,9 @@ async function recordSalarySlipWhatsAppSentInternal(
  * Record that a salary slip was sent/shared via WhatsApp
  */
 export async function recordSalarySlipWhatsAppSent(payrollId: string, mobile?: string) {
+  const check = await requireWhatsAppSlipAccess();
+  if (!check.ok) {
+    return { success: false, error: check.message };
+  }
   return recordSalarySlipWhatsAppSentInternal(payrollId, mobile);
 }
