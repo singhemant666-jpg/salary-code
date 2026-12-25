@@ -12,6 +12,8 @@ export interface SMTPSettings {
   fromEmail: string;
 }
 
+const COMPANY_LOGO_URL = 'https://mypainclinicglobal.com/wp-content/uploads/2025/08/logo-mpc.jpg';
+
 const DEFAULT_SMTP: SMTPSettings = {
   host: process.env.SMTP_HOST || 'smtp.gmail.com',
   port: Number(process.env.SMTP_PORT) || 465,
@@ -145,7 +147,7 @@ export async function sendSalarySlipEmail(
     const settings = options?.settings ?? await getSMTPSettings();
     const transporter = options?.transporter ?? await createEmailTransporter(settings);
 
-    const logoUrl = 'https://mypainclinicglobal.com/wp-content/uploads/2025/08/logo-mpc.jpg';
+    const logoUrl = COMPANY_LOGO_URL;
 
     const subject = `Official Salary Slip - ${params.employeeName} (${params.monthName} ${params.year}) | MY PAIN CLINIC GLOBAL`;
 
@@ -439,7 +441,10 @@ function wrapEmailLayout(title: string, badge: string, badgeColor: string, bodyH
       <td align="center">
         <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width:560px;background-color:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e2e8f0;box-shadow:0 4px 18px rgba(15,23,42,0.06);">
           <tr>
-            <td style="background:linear-gradient(135deg,#091e36 0%,#123b6d 60%,#1e528e 100%);background-color:#123b6d;padding:22px 24px;text-align:center;">
+            <td style="background:linear-gradient(135deg,#091e36 0%,#123b6d 60%,#1e528e 100%);background-color:#123b6d;padding:24px 24px 22px;text-align:center;">
+              <div style="margin-bottom:10px;text-align:center;">
+                <img src="${COMPANY_LOGO_URL}" alt="${escapeHtml(companyName)}" width="56" height="56" style="display:inline-block;width:56px;height:56px;border-radius:10px;border:1.5px solid rgba(255,255,255,0.25);box-shadow:0 4px 12px rgba(0,0,0,0.25);vertical-align:middle;background-color:#0b2545;" />
+              </div>
               <div style="display:inline-block;background-color:rgba(255,255,255,0.16);border:1px solid rgba(255,255,255,0.28);border-radius:20px;padding:3px 12px;margin-bottom:8px;">
                 <span style="color:${badgeColor};font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;">${escapeHtml(badge)}</span>
               </div>
@@ -493,8 +498,9 @@ export async function sendOtpEmail(params: {
       <p style="margin:0 0 16px;color:#475569;">Use the 6-digit One-Time Password (OTP) below for <strong>${escapeHtml(purposeLabel)}</strong>:</p>
       ${safeDetails}
       <div style="text-align:center;margin:20px 0;">
-        <div style="display:inline-block;padding:14px 32px;background:#f0f9ff;border:2px dashed #0284c7;border-radius:10px;font-family:monospace;font-size:30px;font-weight:800;letter-spacing:0.28em;color:#0f172a;">
-          ${escapeHtml(params.otpCode)}
+        <div style="display:inline-block;padding:14px 32px;background:#f0f9ff;border:2px dashed #0284c7;border-radius:10px;font-family:monospace;font-size:30px;font-weight:800;letter-spacing:0.28em;text-indent:0.28em;color:#0f172a;user-select:all;-webkit-user-select:all;-moz-user-select:all;cursor:pointer;">${escapeHtml(params.otpCode)}</div>
+        <div style="margin-top:8px;font-size:11.5px;color:#64748b;">
+          Tip: Click or tap the code once to select all 6 digits, then press Copy.
         </div>
       </div>
       <p style="margin:0;font-size:12px;color:#64748b;text-align:center;">
