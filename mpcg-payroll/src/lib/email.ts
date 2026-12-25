@@ -371,3 +371,284 @@ MY PAIN CLINIC GLOBAL
     return { success: false, message: error.message || 'Failed to send salary slip email' };
   }
 }
+
+function escapeHtml(value: string): string {
+  return String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function resolveSenderEmail(settings: SMTPSettings): string {
+  return settings.user.toLowerCase().endsWith('@gmail.com')
+    ? settings.user
+    : (settings.fromEmail || settings.user);
+}
+
+async function sendBrandedEmail(params: {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+}): Promise<{ success: boolean; message: string }> {
+  const recipient = (params.to || '').trim();
+  if (!recipient || !recipient.includes('@')) {
+    return { success: false, message: 'No valid email address provided.' };
+  }
+
+  try {
+    const settings = await getSMTPSettings();
+    const transporter = await createEmailTransporter(settings);
+    const senderEmail = resolveSenderEmail(settings);
+
+    await transporter.sendMail({
+      from: `"${settings.fromName}" <${senderEmail}>`,
+      to: recipient,
+      replyTo: senderEmail,
+      subject: params.subject,
+      text: params.text,
+      html: params.html,
+      headers: {
+        'X-Mailer': 'MPCG Payroll System',
+        'X-Auto-Response-Suppress': 'OOF, AutoReply',
+      },
+    });
+
+    return { success: true, message: `Email sent successfully to ${recipient}` };
+  } catch (error: any) {
+    console.error(`Failed to send email to ${recipient}:`, error);
+    return { success: false, message: error?.message || 'Failed to send email' };
+  }
+}
+
+function wrapEmailLayout(title: string, badge: string, badgeColor: string, bodyHtml: string, companyName = 'MY PAIN CLINIC GLOBAL'): string {
+  const year = new Date().getFullYear();
+  return `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>${escapeHtml(title)}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;">
+  <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color:#f1f5f9;padding:28px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width:560px;background-color:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e2e8f0;box-shadow:0 4px 18px rgba(15,23,42,0.06);">
+          <tr>
+            <td style="background:linear-gradient(135deg,#091e36 0%,#123b6d 60%,#1e528e 100%);background-color:#123b6d;padding:22px 24px;text-align:center;">
+              <div style="display:inline-block;background-color:rgba(255,255,255,0.16);border:1px solid rgba(255,255,255,0.28);border-radius:20px;padding:3px 12px;margin-bottom:8px;">
+                <span style="color:${badgeColor};font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;">${escapeHtml(badge)}</span>
+              </div>
+              <h1 style="color:#ffffff;margin:0;font-size:20px;font-weight:800;letter-spacing:0.03em;">${escapeHtml(companyName)}</h1>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:26px 28px;color:#1e293b;font-size:14px;line-height:1.6;">
+              ${bodyHtml}
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#f8fafc;border-top:1px solid #e2e8f0;padding:14px 24px;text-align:center;font-size:11px;color:#64748b;">
+              Automated notification from ${escapeHtml(companyName)} Management &copy; ${year}
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`.trim();
+}
+
+export async function sendOtpEmail(params: {
+  to: string;
+  recipientName: string;
+  otpCode: string;
+  purpose: 'PORTAL_LOGIN' | 'LEAVE_VERIFICATION' | 'LEAVE_APPROVAL';
+  details?: string;
+  companyName?: string;
+}): Promise<{ success: boolean; message: string }> {
+  const company = params.companyName || 'MY PAIN CLINIC GLOBAL';
+  const purposeLabel =
+    params.purpose === 'PORTAL_LOGIN'
+      ? 'Employee Portal Login OTP'
+      : params.purpose === 'LEAVE_APPROVAL'
+      ? 'Leave Approval Verification OTP'
+      : 'Leave Application Verification OTP';
+
+  const subject = `${params.otpCode} — ${purposeLabel} | ${company}`;
+  const safeName = escapeHtml(params.recipientName);
+  const safeDetails = params.details ? `<p style="margin:0 0 16px;padding:10px 14px;background:#f8fafc;border-left:3px solid #0284c7;border-radius:4px;font-size:13px;color:#334155;">${escapeHtml(params.details)}</p>` : '';
+
+  const html = wrapEmailLayout(
+    purposeLabel,
+    'Security Verification',
+    '#67e8f9',
+    `
+      <p style="margin:0 0 10px;font-size:15px;">Hello <strong>${safeName}</strong>,</p>
+      <p style="margin:0 0 16px;color:#475569;">Use the 6-digit One-Time Password (OTP) below for <strong>${escapeHtml(purposeLabel)}</strong>:</p>
+      ${safeDetails}
+      <div style="text-align:center;margin:20px 0;">
+        <div style="display:inline-block;padding:14px 32px;background:#f0f9ff;border:2px dashed #0284c7;border-radius:10px;font-family:monospace;font-size:30px;font-weight:800;letter-spacing:0.28em;color:#0f172a;">
+          ${escapeHtml(params.otpCode)}
+        </div>
+      </div>
+      <p style="margin:0;font-size:12px;color:#64748b;text-align:center;">
+        This OTP is valid for <strong>10 minutes</strong>. Do not share this code with anyone.
+      </p>
+    `,
+    company
+  );
+
+  const text = `${company}\n\nHello ${params.recipientName},\n\nYour ${purposeLabel} is: ${params.otpCode}\n${params.details ? `\n${params.details}\n` : ''}\nValid for 10 minutes. Do not share this code with anyone.`;
+
+  return sendBrandedEmail({ to: params.to, subject, text, html });
+}
+
+export async function sendAttendanceAlertEmail(params: {
+  to: string;
+  employeeName: string;
+  type: 'LOGIN' | 'LOGOUT';
+  dateStr: string;
+  timeStr: string;
+  workingHours?: number;
+  lateMinutes?: number;
+  companyName?: string;
+}): Promise<{ success: boolean; message: string }> {
+  const company = params.companyName || 'MY PAIN CLINIC GLOBAL';
+  const isLogin = params.type === 'LOGIN';
+  const title = isLogin ? 'Check-in Recorded' : 'Check-out Recorded';
+  const subject = `${isLogin ? 'Check-in' : 'Check-out'} Alert — ${params.dateStr} (${params.timeStr}) | ${company}`;
+
+  let extraRow = '';
+  let extraText = '';
+  if (isLogin) {
+    const lateMins = Number(params.lateMinutes || 0);
+    const statusText = lateMins > 0 ? `Late (${lateMins} mins)` : 'On Time';
+    const statusColor = lateMins > 0 ? '#d97706' : '#16a34a';
+    extraRow = `
+      <tr>
+        <td style="padding:10px 14px;border-top:1px solid #e2e8f0;color:#64748b;font-weight:600;">Status</td>
+        <td style="padding:10px 14px;border-top:1px solid #e2e8f0;color:${statusColor};font-weight:700;text-align:right;">${escapeHtml(statusText)}</td>
+      </tr>`;
+    extraText = `\nStatus: ${statusText}`;
+  } else {
+    const totalWorkingMins = Math.round((params.workingHours || 0) * 60);
+    const wHours = Math.floor(totalWorkingMins / 60);
+    const wMins = totalWorkingMins % 60;
+    const hrsLabel = `${wHours}h ${String(wMins).padStart(2, '0')}m`;
+    extraRow = `
+      <tr>
+        <td style="padding:10px 14px;border-top:1px solid #e2e8f0;color:#64748b;font-weight:600;">Working Hours</td>
+        <td style="padding:10px 14px;border-top:1px solid #e2e8f0;color:#0284c7;font-weight:700;text-align:right;">${escapeHtml(hrsLabel)}</td>
+      </tr>`;
+    extraText = `\nWorking Hours: ${hrsLabel}`;
+  }
+
+  const html = wrapEmailLayout(
+    title,
+    isLogin ? 'Attendance Check-in' : 'Attendance Check-out',
+    isLogin ? '#86efac' : '#93c5fd',
+    `
+      <p style="margin:0 0 12px;font-size:15px;">Hello <strong>${escapeHtml(params.employeeName)}</strong>,</p>
+      <p style="margin:0 0 16px;color:#475569;">Your <strong>${isLogin ? 'Check-in (Login)' : 'Check-out (Logout)'}</strong> has been recorded successfully.</p>
+      <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;font-size:13px;">
+        <tr>
+          <td style="padding:10px 14px;color:#64748b;font-weight:600;">Date</td>
+          <td style="padding:10px 14px;color:#0f172a;font-weight:700;text-align:right;">${escapeHtml(params.dateStr)}</td>
+        </tr>
+        <tr>
+          <td style="padding:10px 14px;border-top:1px solid #e2e8f0;color:#64748b;font-weight:600;">${isLogin ? 'Login Time' : 'Logout Time'}</td>
+          <td style="padding:10px 14px;border-top:1px solid #e2e8f0;color:#0f172a;font-weight:700;text-align:right;">${escapeHtml(params.timeStr)}</td>
+        </tr>
+        ${extraRow}
+      </table>
+      <p style="margin:16px 0 0;color:#475569;font-size:13px;">${isLogin ? 'Have a productive day!' : 'Thank you and have a great evening!'}</p>
+    `,
+    company
+  );
+
+  const text = `${company}\n\nHello ${params.employeeName},\nYour ${isLogin ? 'Check-in (Login)' : 'Check-out (Logout)'} has been recorded.\nDate: ${params.dateStr}\n${isLogin ? 'Login Time' : 'Logout Time'}: ${params.timeStr}${extraText}\n\n${isLogin ? 'Have a productive day!' : 'Thank you and have a great evening!'}`;
+
+  return sendBrandedEmail({ to: params.to, subject, text, html });
+}
+
+export async function sendLeaveStatusEmail(params: {
+  to: string;
+  employeeName: string;
+  status: 'APPROVED' | 'REJECTED' | 'CANCELLED';
+  leaveType: string;
+  fromDateStr: string;
+  toDateStr: string;
+  isHalfDay?: boolean;
+  halfDayTime?: string | null;
+  isSuddenLeave?: boolean;
+  remarks?: string | null;
+  companyName?: string;
+}): Promise<{ success: boolean; message: string }> {
+  const company = params.companyName || 'MY PAIN CLINIC GLOBAL';
+  const typeFormatted = params.leaveType.replace(/_/g, ' ');
+  const duration = params.isHalfDay
+    ? `Half Day${params.halfDayTime ? ` (${params.halfDayTime})` : ''}`
+    : (params.fromDateStr === params.toDateStr ? params.fromDateStr : `${params.fromDateStr} to ${params.toDateStr}`);
+
+  const statusColor =
+    params.status === 'APPROVED' ? '#16a34a' : params.status === 'REJECTED' ? '#dc2626' : '#d97706';
+  const badgeColor =
+    params.status === 'APPROVED' ? '#86efac' : params.status === 'REJECTED' ? '#fca5a5' : '#fde68a';
+  const subject = `Leave Application ${params.status} — ${duration} | ${company}`;
+
+  const remarksRow = params.remarks
+    ? `
+      <tr>
+        <td style="padding:10px 14px;border-top:1px solid #e2e8f0;color:#64748b;font-weight:600;">Remarks</td>
+        <td style="padding:10px 14px;border-top:1px solid #e2e8f0;color:#0f172a;text-align:right;">${escapeHtml(params.remarks)}</td>
+      </tr>`
+    : '';
+
+  const suddenRow = params.isSuddenLeave
+    ? `
+      <tr>
+        <td style="padding:10px 14px;border-top:1px solid #e2e8f0;color:#64748b;font-weight:600;">Category</td>
+        <td style="padding:10px 14px;border-top:1px solid #e2e8f0;color:#dc2626;font-weight:700;text-align:right;">Sudden Leave</td>
+      </tr>`
+    : '';
+
+  const html = wrapEmailLayout(
+    `Leave ${params.status}`,
+    `Leave ${params.status}`,
+    badgeColor,
+    `
+      <p style="margin:0 0 10px;font-size:15px;">Dear <strong>${escapeHtml(params.employeeName)}</strong>,</p>
+      <p style="margin:0 0 16px;color:#475569;">
+        Your leave application has been <strong style="color:${statusColor};">${escapeHtml(params.status)}</strong> by <strong>Management</strong>.
+      </p>
+      <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;font-size:13px;">
+        <tr>
+          <td style="padding:10px 14px;color:#64748b;font-weight:600;">Leave Type</td>
+          <td style="padding:10px 14px;color:#0f172a;font-weight:700;text-align:right;">${escapeHtml(typeFormatted)}</td>
+        </tr>
+        ${suddenRow}
+        <tr>
+          <td style="padding:10px 14px;border-top:1px solid #e2e8f0;color:#64748b;font-weight:600;">Duration</td>
+          <td style="padding:10px 14px;border-top:1px solid #e2e8f0;color:#0f172a;font-weight:700;text-align:right;">${escapeHtml(duration)}</td>
+        </tr>
+        ${remarksRow}
+        <tr>
+          <td style="padding:10px 14px;border-top:1px solid #e2e8f0;color:#64748b;font-weight:600;">Updated By</td>
+          <td style="padding:10px 14px;border-top:1px solid #e2e8f0;color:#0f172a;font-weight:700;text-align:right;">Management</td>
+        </tr>
+      </table>
+      <p style="margin:16px 0 0;color:#475569;font-size:13px;">Thank you,<br/><strong>Management</strong></p>
+    `,
+    company
+  );
+
+  const text = `${company}\n\nDear ${params.employeeName},\n\nYour leave application has been ${params.status} by Management.\n- Leave Type: ${typeFormatted}${params.isSuddenLeave ? '\n- Category: Sudden Leave' : ''}\n- Duration: ${duration}${params.remarks ? `\n- Remarks: ${params.remarks}` : ''}\n- Updated By: Management\n\nThank you,\nManagement`;
+
+  return sendBrandedEmail({ to: params.to, subject, text, html });
+}

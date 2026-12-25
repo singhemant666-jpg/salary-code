@@ -29,7 +29,7 @@ export async function POST(req: NextRequest) {
     // Fetch active employees for matching
     const employees = await prisma.employee.findMany({
       where: { status: 'ACTIVE' },
-      select: { id: true, biometricId: true, employeeId: true, name: true, mobile: true, shiftStartTime: true, shiftEndTime: true, standardWorkingHours: true },
+      select: { id: true, biometricId: true, employeeId: true, name: true, mobile: true, email: true, shiftStartTime: true, shiftEndTime: true, standardWorkingHours: true },
     });
 
     const biometricMap = new Map<string, typeof employees[0]>();
@@ -195,19 +195,21 @@ export async function POST(req: NextRequest) {
         const minsAgo = !isNaN(validDate.getTime()) ? (nowMs - validDate.getTime()) / (1000 * 60) : 0;
         const isLivePunch = minsAgo >= -5 && minsAgo <= 15;
 
-        if (employee.mobile && isLivePunch) {
+        if ((employee.mobile || employee.email) && isLivePunch) {
           if (isNewLogin && firstIn) {
             sendAttendanceWhatsAppNotification({
               employeeName: employee.name,
-              mobile: employee.mobile,
+              mobile: employee.mobile || '',
+              email: employee.email,
               type: 'LOGIN',
               dateStr: dateOnlyStr,
               timeStr: firstIn,
-            }).catch(err => console.error('Realtime RS70 WhatsApp Login error:', err));
+            }).catch(err => console.error('Realtime RS70 Login alert error:', err));
           } else if (isNewLogout && lastOut) {
             sendAttendanceWhatsAppNotification({
               employeeName: employee.name,
-              mobile: employee.mobile,
+              mobile: employee.mobile || '',
+              email: employee.email,
               type: 'LOGOUT',
               dateStr: dateOnlyStr,
               timeStr: lastOut,
@@ -216,7 +218,7 @@ export async function POST(req: NextRequest) {
               shiftStartTime: employee.shiftStartTime || undefined,
               shiftEndTime: employee.shiftEndTime || undefined,
               standardWorkingHours: Number(employee.standardWorkingHours || 9),
-            }).catch(err => console.error('Realtime RS70 WhatsApp Logout error:', err));
+            }).catch(err => console.error('Realtime RS70 Logout alert error:', err));
           }
         }
       }

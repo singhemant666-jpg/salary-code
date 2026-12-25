@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { applyEmployeeLeave, sendLeaveWhatsAppOTP, verifyLeaveWhatsAppOTP } from '@/actions/leaves';
+import type { NotificationChannel } from '@/lib/notification-channels';
 import {
   CheckCircle2,
   AlertCircle,
@@ -20,6 +21,7 @@ interface EmployeeOption {
   name: string;
   employeeId: string;
   mobile: string | null;
+  maskedEmail?: string | null;
   department: string | null;
   designation: string | null;
   suddenLeavePenalty: boolean;
@@ -53,7 +55,30 @@ const CLINIC_TIME_OPTIONS = [
   { value: '21:00', label: '09:00 PM' },
 ];
 
-export default function ApplyLeaveClientForm({ employees }: { employees: EmployeeOption[] }) {
+export default function ApplyLeaveClientForm({
+  employees,
+  otpChannel = 'EMAIL',
+}: {
+  employees: EmployeeOption[];
+  otpChannel?: NotificationChannel;
+}) {
+  const isEmailOtp = otpChannel === 'EMAIL';
+  const isBothOtp = otpChannel === 'BOTH';
+  const otpChannelTitle = isEmailOtp
+    ? 'Email Verification'
+    : isBothOtp
+    ? 'Email & WhatsApp Verification'
+    : 'WhatsApp Verification';
+  const otpSendLabel = isEmailOtp
+    ? 'Send Email Verification Code'
+    : isBothOtp
+    ? 'Send Verification Code'
+    : 'Send WhatsApp Verification Code';
+  const otpContinueLabel = isEmailOtp
+    ? 'Complete Email Verification to Continue'
+    : isBothOtp
+    ? 'Complete Verification to Continue'
+    : 'Complete WhatsApp Verification to Continue';
   const [step, setStep] = useState<'FORM' | 'CONFIRMATION' | 'SUCCESS'>('FORM');
 
   const [identifierInput, setIdentifierInput] = useState('');
@@ -212,10 +237,6 @@ export default function ApplyLeaveClientForm({ employees }: { employees: Employe
       return;
     }
     const targetMobile = matchedEmp.mobile || identifierInput;
-    if (!targetMobile || targetMobile.trim().length < 10) {
-      setOtpMsg({ success: false, text: 'Mobile number not found on employee profile.' });
-      return;
-    }
 
     setOtpLoading(true);
     setOtpMsg(null);
@@ -255,7 +276,7 @@ export default function ApplyLeaveClientForm({ employees }: { employees: Employe
     }
 
     if (!isOtpVerified) {
-      setStatusMsg({ success: false, text: 'Please verify your identity with WhatsApp OTP.' });
+      setStatusMsg({ success: false, text: `Please verify your identity with ${isEmailOtp ? 'Email' : isBothOtp ? 'Email / WhatsApp' : 'WhatsApp'} OTP.` });
       return;
     }
 
@@ -1327,7 +1348,7 @@ export default function ApplyLeaveClientForm({ employees }: { employees: Employe
                   </button>
                 </div>
 
-                {/* WhatsApp Verification Sub-row */}
+                {/* OTP Verification Sub-row */}
                 <div
                   style={{
                     paddingTop: '0.75rem',
@@ -1351,8 +1372,19 @@ export default function ApplyLeaveClientForm({ employees }: { employees: Employe
                         style={{ color: isOtpVerified ? '#16a34a' : '#0284c7' }}
                       />
                       <span style={{ fontSize: '0.8125rem', color: '#334155', fontWeight: 500 }}>
-                        WhatsApp Verification: +91{' '}
-                        {(matchedEmp.mobile || identifierInput).replace(/\D/g, '').slice(-10)}
+                        {otpChannelTitle}:{' '}
+                        {isEmailOtp
+                          ? (matchedEmp.maskedEmail || 'Email not set on profile')
+                          : isBothOtp
+                          ? [
+                              matchedEmp.maskedEmail || null,
+                              (matchedEmp.mobile || identifierInput).replace(/\D/g, '').length >= 10
+                                ? `+91 ${(matchedEmp.mobile || identifierInput).replace(/\D/g, '').slice(-10)}`
+                                : null,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ') || 'Contact not set'
+                          : `+91 ${(matchedEmp.mobile || identifierInput).replace(/\D/g, '').slice(-10)}`}
                       </span>
                     </div>
 
@@ -1386,7 +1418,7 @@ export default function ApplyLeaveClientForm({ employees }: { employees: Employe
                           disabled={otpLoading}
                           style={{
                             padding: '0.55rem 0.95rem',
-                            background: '#16a34a',
+                            background: isEmailOtp ? '#0284c7' : '#16a34a',
                             color: '#ffffff',
                             border: 'none',
                             borderRadius: '6px',
@@ -1400,25 +1432,26 @@ export default function ApplyLeaveClientForm({ employees }: { employees: Employe
                         >
                           <Send size={13} />
                           <span>
-                            {otpLoading ? 'Sending code...' : 'Send WhatsApp Verification Code'}
+                            {otpLoading ? 'Sending code...' : otpSendLabel}
                           </span>
                         </button>
                       ) : (
                         <div style={{ display: 'grid', gap: '0.5rem' }}>
-                          <div style={{ display: 'flex', gap: '0.5rem' }}>
+                          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                             <input
                               type="text"
+                              inputMode="numeric"
                               maxLength={6}
-                              placeholder="Enter 6-digit OTP"
+                              placeholder="6-digit OTP"
                               value={otpInput}
                               onChange={(e) =>
                                 setOtpInput(e.target.value.replace(/\D/g, ''))
                               }
                               className="portal-input"
                               style={{
-                                width: '160px',
+                                width: '190px',
                                 textAlign: 'center',
-                                letterSpacing: '0.2em',
+                                letterSpacing: otpInput ? '0.22em' : '0.02em',
                                 fontWeight: 700,
                               }}
                             />
@@ -1952,7 +1985,7 @@ export default function ApplyLeaveClientForm({ employees }: { employees: Employe
             {!matchedEmp ? (
               <span>Enter Name, Mobile Number or Emp ID to Continue</span>
             ) : !isOtpVerified ? (
-              <span>Complete WhatsApp Verification to Continue</span>
+              <span>{otpContinueLabel}</span>
             ) : (
               <>
                 <span>Review & Submit Leave</span>

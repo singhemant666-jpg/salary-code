@@ -95,7 +95,7 @@ export default function LeaveRowActions({ leave }: LeaveRowActionsProps) {
     const res = await updateLeaveStatus(leave.id, 'REJECTED', undefined, undefined, reason);
     if (res.success) {
       if (res.whatsappUrl && !res.whatsappSent) {
-        if (confirm('Leave application rejected. Would you like to open WhatsApp to notify the employee?')) {
+        if (confirm('Leave application rejected. Automatic alert was not sent — open WhatsApp Web to notify the employee manually?')) {
           window.open(res.whatsappUrl, '_blank');
         }
       } else {
@@ -114,7 +114,7 @@ export default function LeaveRowActions({ leave }: LeaveRowActionsProps) {
     const res = await updateLeaveStatus(leave.id, 'CANCELLED');
     if (res.success) {
       if (res.whatsappUrl && !res.whatsappSent) {
-        if (confirm('Leave cancelled. Would you like to open WhatsApp to notify the employee?')) {
+        if (confirm('Leave cancelled. Automatic alert was not sent — open WhatsApp Web to notify the employee manually?')) {
           window.open(res.whatsappUrl, '_blank');
         }
       } else {
@@ -322,7 +322,7 @@ export default function LeaveRowActions({ leave }: LeaveRowActionsProps) {
             }}
           >
             <MessageCircle size={14} style={{ color: '#22c55e' }} strokeWidth={2.2} />
-            <span>Send WhatsApp</span>
+            <span>Send Notification</span>
           </button>
 
           <div style={{ height: '1px', background: 'var(--border-secondary, rgba(255, 255, 255, 0.08))', margin: '0.2rem 0' }} />

@@ -2,15 +2,17 @@
 
 import React, { useState, useEffect } from 'react';
 import { requestPortalOtp, verifyPortalOtp, PortalSessionEmployee } from '@/actions/portal-auth';
-import { MessageSquare, ArrowRight, Loader2, RefreshCw, UserCheck, AlertCircle } from 'lucide-react';
+import { MessageSquare, Mail, ArrowRight, Loader2, RefreshCw, UserCheck, AlertCircle } from 'lucide-react';
 import { MpcgBrandMark } from '@/components/brand/MpcgLogo';
+import type { NotificationChannel } from '@/lib/notification-channels';
 import './portal.css';
 
 interface PortalLoginProps {
   onLoginSuccess?: (emp: PortalSessionEmployee) => void;
+  otpChannel?: NotificationChannel;
 }
 
-export default function PortalLogin({ onLoginSuccess }: PortalLoginProps) {
+export default function PortalLogin({ onLoginSuccess, otpChannel = 'EMAIL' }: PortalLoginProps) {
   const [identifier, setIdentifier] = useState('');
   const [step, setStep] = useState<'ID' | 'OTP'>('ID');
   const [otp, setOtp] = useState('');
@@ -19,7 +21,13 @@ export default function PortalLogin({ onLoginSuccess }: PortalLoginProps) {
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
   const [demoOtp, setDemoOtp] = useState<string | null>(null);
   const [maskedMobile, setMaskedMobile] = useState<string | null>(null);
+  const [maskedEmail, setMaskedEmail] = useState<string | null>(null);
   const [resendTimer, setResendTimer] = useState(0);
+
+  const isEmailMode = otpChannel === 'EMAIL';
+  const isBothMode = otpChannel === 'BOTH';
+  const channelLabel = isEmailMode ? 'Email OTP' : isBothMode ? 'Login OTP' : 'WhatsApp OTP';
+  const ChannelIcon = isEmailMode ? Mail : MessageSquare;
 
   useEffect(() => {
     let interval: NodeJS.Timeout;
@@ -34,7 +42,7 @@ export default function PortalLogin({ onLoginSuccess }: PortalLoginProps) {
   const handleRequestOtp = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!identifier.trim()) {
-      setError('Please enter your Mobile Number or Employee ID.');
+      setError('Please enter your registered Email, Mobile Number, or Employee ID.');
       return;
     }
 
@@ -49,6 +57,7 @@ export default function PortalLogin({ onLoginSuccess }: PortalLoginProps) {
         setStep('OTP');
         setInfoMessage(res.message);
         if (res.targetMobile) setMaskedMobile(res.targetMobile);
+        if (res.targetEmail) setMaskedEmail(res.targetEmail);
         if (res.demoOtp) setDemoOtp(res.demoOtp);
         setResendTimer(45);
       } else {
@@ -59,7 +68,7 @@ export default function PortalLogin({ onLoginSuccess }: PortalLoginProps) {
       if (msg.includes('Minified React error') || msg.includes('digest')) {
         setError('Server temporarily unavailable. Please try again in a few moments.');
       } else {
-        setError(msg || 'Failed to send WhatsApp OTP. Please check your connection.');
+        setError(msg || `Failed to send ${channelLabel}. Please check your connection.`);
       }
     } finally {
       setLoading(false);
@@ -69,7 +78,7 @@ export default function PortalLogin({ onLoginSuccess }: PortalLoginProps) {
   const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!otp.trim() || otp.trim().length !== 6) {
-      setError('Please enter the 6-digit WhatsApp OTP.');
+      setError(`Please enter the 6-digit ${channelLabel}.`);
       return;
     }
 
@@ -116,13 +125,13 @@ export default function PortalLogin({ onLoginSuccess }: PortalLoginProps) {
           <form onSubmit={handleRequestOtp}>
             <div className="portal-form-group">
               <label className="portal-form-label">
-                Mobile Number / Employee Code
+                {isEmailMode ? 'Email / Mobile / Employee Code' : isBothMode ? 'Email / Mobile / Employee Code' : 'Mobile Number / Employee Code'}
               </label>
               <input
                 type="text"
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
-                placeholder="e.g. 9876543210 or MPC-175"
+                placeholder={isEmailMode ? 'e.g. name@gmail.com or MPC-175' : 'e.g. 9876543210 or MPC-175'}
                 autoFocus
                 className="portal-text-input"
               />
@@ -137,8 +146,14 @@ export default function PortalLogin({ onLoginSuccess }: PortalLoginProps) {
                   lineHeight: '1.4',
                 }}
               >
-                <MessageSquare size={14} color="#059669" style={{ flexShrink: 0 }} />
-                <span>We will send an instant login OTP to your WhatsApp.</span>
+                <ChannelIcon size={14} color={isEmailMode ? '#0284c7' : '#059669'} style={{ flexShrink: 0 }} />
+                <span>
+                  {isEmailMode
+                    ? 'We will send an instant login OTP to your registered Email.'
+                    : isBothMode
+                    ? 'We will send an instant login OTP to your Email & WhatsApp.'
+                    : 'We will send an instant login OTP to your WhatsApp.'}
+                </span>
               </p>
             </div>
 
@@ -161,7 +176,7 @@ export default function PortalLogin({ onLoginSuccess }: PortalLoginProps) {
                 </>
               ) : (
                 <>
-                  <span>Send WhatsApp OTP</span>
+                  <span>Send {channelLabel}</span>
                   <ArrowRight size={16} />
                 </>
               )}
@@ -176,21 +191,28 @@ export default function PortalLogin({ onLoginSuccess }: PortalLoginProps) {
                   height: '46px',
                   margin: '0 auto 0.5rem auto',
                   borderRadius: '50%',
-                  background: '#f0fdf4',
-                  border: '1px solid #bbf7d0',
+                  background: isEmailMode ? '#f0f9ff' : '#f0fdf4',
+                  border: `1px solid ${isEmailMode ? '#bae6fd' : '#bbf7d0'}`,
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  color: '#059669',
+                  color: isEmailMode ? '#0284c7' : '#059669',
                 }}
               >
-                <MessageSquare size={20} />
+                <ChannelIcon size={20} />
               </div>
               <h2 style={{ fontSize: '1.05rem', fontWeight: 700, color: '#0f172a', margin: 0 }}>
-                Enter WhatsApp OTP
+                Enter {channelLabel}
               </h2>
               <p style={{ fontSize: '0.78rem', color: '#64748b', marginTop: '0.25rem' }}>
-                Sent to registered number <strong style={{ color: '#0f172a', fontFamily: 'monospace' }}>{maskedMobile || identifier}</strong>
+                Sent to{' '}
+                <strong style={{ color: '#0f172a', fontFamily: 'monospace' }}>
+                  {isEmailMode
+                    ? (maskedEmail || identifier)
+                    : isBothMode
+                    ? [maskedEmail, maskedMobile].filter(Boolean).join(' & ') || identifier
+                    : (maskedMobile || identifier)}
+                </strong>
               </p>
             </div>
 

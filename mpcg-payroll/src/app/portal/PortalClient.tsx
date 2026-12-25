@@ -1409,7 +1409,7 @@ export default function PortalClient({
                 </div>
 
                 <div style={{ background: '#f8fafc', padding: '0.75rem', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-                  <span style={{ fontSize: '0.68rem', color: '#94a3b8', display: 'block', fontWeight: 600 }}>Registered WhatsApp</span>
+                  <span style={{ fontSize: '0.68rem', color: '#94a3b8', display: 'block', fontWeight: 600 }}>Registered Mobile</span>
                   <strong style={{ fontSize: '0.825rem', color: '#334155', fontFamily: 'monospace' }}>
                     {employee.mobile ? `+91 ${employee.mobile.slice(-10)}` : 'Not Set'}
                   </strong>

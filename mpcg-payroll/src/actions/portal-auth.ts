@@ -10,6 +10,14 @@ import {
   sendGupshupTemplate,
   getWhatsAppSettings,
 } from '@/lib/whatsapp';
+import { sendOtpEmail } from '@/lib/email';
+import {
+  getNotificationChannelConfig,
+  channelUsesEmail,
+  channelUsesWhatsApp,
+  maskEmail,
+  type NotificationChannel,
+} from '@/lib/notification-channels';
 
 const PORTAL_SECRET =
   process.env.NEXTAUTH_SECRET ||
@@ -47,26 +55,33 @@ export async function requestPortalOtp(identifier: string): Promise<{
   message: string;
   demoOtp?: string;
   targetMobile?: string;
+  targetEmail?: string;
+  channelUsed?: NotificationChannel;
 }> {
   try {
     if (!identifier || !identifier.trim()) {
       return {
         success: false,
-        message: 'Please enter your registered Mobile Number or Employee ID.',
+        message: 'Please enter your registered Email, Mobile Number, or Employee ID.',
       };
     }
 
     const raw = identifier.trim();
     const digitsOnly = raw.replace(/\D/g, '');
+    const isEmailInput = raw.includes('@');
 
-    // 1. Search for matching active employee
-    // Match by exact mobile (last 10 digits), or employeeId, or biometricId
+    // 1. Search for matching active employee by email, mobile, employeeId, or biometricId
     const orConditions: any[] = [
       { employeeId: raw },
       { employeeId: raw.toUpperCase() },
       { employeeId: `MPC-${raw}` },
       { employeeId: `MPC-${raw.toUpperCase()}` },
     ];
+
+    if (isEmailInput) {
+      orConditions.push({ email: raw });
+      orConditions.push({ email: raw.toLowerCase() });
+    }
 
     if (digitsOnly.length >= 1) {
       orConditions.push({ biometricId: digitsOnly });
@@ -78,38 +93,59 @@ export async function requestPortalOtp(identifier: string): Promise<{
       orConditions.push({ mobile: { contains: last10 } });
     }
 
-    const employees = await prisma.employee.findMany({
-      where: {
-        status: 'ACTIVE',
-        OR: orConditions,
-      },
-      select: {
-        id: true,
-        name: true,
-        employeeId: true,
-        mobile: true,
-      },
-      take: 5,
-    });
+    const [employees, channelConfig, waSettings] = await Promise.all([
+      prisma.employee.findMany({
+        where: {
+          status: 'ACTIVE',
+          OR: orConditions,
+        },
+        select: {
+          id: true,
+          name: true,
+          employeeId: true,
+          mobile: true,
+          email: true,
+        },
+        take: 5,
+      }),
+      getNotificationChannelConfig(),
+      getWhatsAppSettings(),
+    ]);
 
     if (!employees || employees.length === 0) {
       return {
         success: false,
-        message: `No active employee found for "${raw}". Please enter your registered Mobile Number (e.g. 9876543210) or Employee ID (e.g. MPC-175).`,
+        message: `No active employee found for "${raw}". Please enter your registered Email, Mobile Number, or Employee ID (e.g. MPC-175).`,
       };
     }
 
-    // Pick best matching employee
     const employee = employees[0];
+    const otpChannel = channelConfig.otpChannel;
+    const useEmail = channelUsesEmail(otpChannel);
+    const useWhatsApp = channelUsesWhatsApp(otpChannel);
 
-    if (!employee.mobile || employee.mobile.replace(/\D/g, '').length < 10) {
+    const hasValidEmail = Boolean(employee.email && employee.email.trim().includes('@'));
+    const cleanMobile = (employee.mobile || '').replace(/\D/g, '').slice(-10);
+    const hasValidMobile = cleanMobile.length >= 10;
+
+    if (otpChannel === 'EMAIL' && !hasValidEmail) {
       return {
         success: false,
-        message: `Employee "${employee.name}" (${employee.employeeId}) has no registered mobile number in the system. Please ask HR to update your mobile number.`,
+        message: `Employee "${employee.name}" (${employee.employeeId}) has no registered email address. Please ask Management to add your email.`,
       };
     }
-
-    const cleanMobile = employee.mobile.replace(/\D/g, '').slice(-10);
+    if (otpChannel === 'WHATSAPP' && !hasValidMobile) {
+      return {
+        success: false,
+        message: `Employee "${employee.name}" (${employee.employeeId}) has no registered mobile number in the system. Please ask Management to update your mobile number.`,
+      };
+    }
+    if (!hasValidEmail && !hasValidMobile) {
+      return {
+        success: false,
+        message: `Employee "${employee.name}" (${employee.employeeId}) has no registered email or mobile number. Please contact Management.`,
+      };
+    }
 
     // 2. Generate 6-digit OTP
     const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
@@ -117,42 +153,76 @@ export async function requestPortalOtp(identifier: string): Promise<{
 
     // Store in global otpMap under multiple keys for easy lookup
     const record = { otp: otpCode, expiresAt, employeeId: employee.id };
-    otpMap.set(cleanMobile, record);
+    if (hasValidMobile) otpMap.set(cleanMobile, record);
+    if (hasValidEmail) otpMap.set(employee.email!.trim().toLowerCase(), record);
     otpMap.set(employee.id, record);
     otpMap.set(employee.employeeId.toUpperCase(), record);
     otpMap.set(raw.toUpperCase(), record);
+    otpMap.set(raw.toLowerCase(), record);
     if (digitsOnly) otpMap.set(digitsOnly, record);
 
-    // 3. Send via WhatsApp Gupshup
-    const messageText = `MY PAIN CLINIC GLOBAL - EMPLOYEE PORTAL\n\nHello ${employee.name},\nYour WhatsApp Login OTP is: ${otpCode}\n\nThis OTP is valid for 10 minutes. Do not share this code with anyone.`;
+    const maskedNumber = hasValidMobile ? `+91 ******${cleanMobile.slice(-4)}` : undefined;
+    const maskedEmailStr = hasValidEmail ? maskEmail(employee.email!) : undefined;
 
-    const settings = await getWhatsAppSettings();
+    const sentChannels: string[] = [];
+    const errorParts: string[] = [];
+    const sendTasks: Promise<void>[] = [];
 
-    let waRes: { success: boolean; message: string; data?: any };
-    if (settings.useTemplate && settings.templateIdOtp) {
-      waRes = await sendGupshupTemplate(cleanMobile, settings.templateIdOtp, [otpCode]);
-    } else {
-      waRes = await sendGupshupWhatsApp(cleanMobile, messageText);
+    if (useEmail && hasValidEmail) {
+      sendTasks.push(
+        sendOtpEmail({
+          to: employee.email!.trim(),
+          recipientName: employee.name,
+          otpCode,
+          purpose: 'PORTAL_LOGIN',
+          details: `Employee ID: ${employee.employeeId}`,
+        }).then((emailRes) => {
+          if (emailRes.success) {
+            sentChannels.push(`Email (${maskedEmailStr})`);
+          } else {
+            errorParts.push(`Email: ${emailRes.message}`);
+          }
+        })
+      );
     }
 
-    const maskedNumber = `+91 ******${cleanMobile.slice(-4)}`;
+    if (useWhatsApp && hasValidMobile) {
+      const messageText = `MY PAIN CLINIC GLOBAL - EMPLOYEE PORTAL\n\nHello ${employee.name},\nYour WhatsApp Login OTP is: ${otpCode}\n\nThis OTP is valid for 10 minutes. Do not share this code with anyone.`;
+      sendTasks.push(
+        (async () => {
+          const waRes = waSettings.useTemplate && waSettings.templateIdOtp
+            ? await sendGupshupTemplate(cleanMobile, waSettings.templateIdOtp, [otpCode], undefined, waSettings)
+            : await sendGupshupWhatsApp(cleanMobile, messageText, waSettings);
+          if (waRes.success) {
+            sentChannels.push(`WhatsApp (${maskedNumber})`);
+          } else {
+            errorParts.push(`WhatsApp: ${waRes.message}`);
+          }
+        })()
+      );
+    }
 
-    if (waRes.success) {
+    await Promise.all(sendTasks);
+
+    if (sentChannels.length > 0) {
       return {
         success: true,
-        message: `OTP sent via WhatsApp to ${maskedNumber} for ${employee.name}!`,
+        message: `OTP sent via ${sentChannels.join(' & ')} for ${employee.name}!`,
         targetMobile: maskedNumber,
-      };
-    } else {
-      // Gupshup failed (e.g. API credentials or sandbox), return demoOtp so login is never blocked
-      console.warn('Gupshup portal OTP dispatch warning:', waRes.message);
-      return {
-        success: true,
-        message: `OTP generated for ${employee.name}. ${waRes.message}. (For Testing, your OTP is: ${otpCode})`,
-        demoOtp: otpCode,
-        targetMobile: maskedNumber,
+        targetEmail: maskedEmailStr,
+        channelUsed: otpChannel,
       };
     }
+
+    console.warn('Portal OTP dispatch warning:', errorParts.join(' | '));
+    return {
+      success: true,
+      message: `OTP generated for ${employee.name}. ${errorParts.join(' | ')}. (For Testing, your OTP is: ${otpCode})`,
+      demoOtp: otpCode,
+      targetMobile: maskedNumber,
+      targetEmail: maskedEmailStr,
+      channelUsed: otpChannel,
+    };
   } catch (err: any) {
     logSystemError('portal-auth/requestPortalOtp', err, { identifier });
     return {
@@ -181,27 +251,28 @@ export async function verifyPortalOtp(
     // Check stored OTP record
     const record =
       otpMap.get(raw.toUpperCase()) ||
+      otpMap.get(raw.toLowerCase()) ||
       otpMap.get(cleanMobileLookup(raw)) ||
       (digitsOnly ? otpMap.get(digitsOnly) : undefined);
 
     if (!record) {
       return {
         success: false,
-        message: 'No active OTP request found. Please click "Send WhatsApp OTP" first.',
+        message: 'No active OTP request found. Please request a login OTP first.',
       };
     }
 
     if (Date.now() > record.expiresAt) {
       return {
         success: false,
-        message: 'OTP has expired. Please request a new WhatsApp OTP.',
+        message: 'OTP has expired. Please request a new OTP.',
       };
     }
 
     if (record.otp !== cleanEnteredOtp) {
       return {
         success: false,
-        message: 'Incorrect OTP. Please enter the valid 6-digit code received on WhatsApp.',
+        message: 'Incorrect OTP. Please enter the valid 6-digit verification code.',
       };
     }
 

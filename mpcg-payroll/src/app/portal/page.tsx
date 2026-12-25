@@ -1,5 +1,6 @@
 import { getPortalSession } from '@/actions/portal-auth';
 import { getPortalDashboardData } from '@/actions/portal-data';
+import { getNotificationChannelConfig } from '@/lib/notification-channels';
 import { ensureDatabaseSchemaSynced } from '@/lib/db-auto-migrate';
 import PortalLogin from './PortalLogin';
 import PortalClient from './PortalClient';
@@ -17,10 +18,13 @@ export default async function PortalPage(props: {
   searchParams?: Promise<{ month?: string; year?: string; tab?: string }> | { month?: string; year?: string; tab?: string };
 }) {
   await ensureDatabaseSchemaSynced();
-  const session = await getPortalSession();
+  const [session, channelConfig] = await Promise.all([
+    getPortalSession(),
+    getNotificationChannelConfig(),
+  ]);
 
   if (!session) {
-    return <PortalLogin />;
+    return <PortalLogin otpChannel={channelConfig.otpChannel} />;
   }
 
   const rawParams = await props.searchParams;
@@ -35,7 +39,7 @@ export default async function PortalPage(props: {
   const data = await getPortalDashboardData(targetMonth, targetYear);
 
   if (!data.authenticated) {
-    return <PortalLogin />;
+    return <PortalLogin otpChannel={channelConfig.otpChannel} />;
   }
 
   return (

@@ -88,7 +88,7 @@ const navItems: NavItem[] = [
     children: [
       { label: 'Payroll Settings', href: '/dashboard/settings', permission: 'settings.payroll' },
       { label: 'Salary Slip Template', href: '/dashboard/settings/salary-slip-layout', permission: 'settings.salary_slip_layout' },
-      { label: 'WhatsApp Notifications', href: '/dashboard/settings/whatsapp', permission: 'settings.notifications' },
+      { label: 'Email & WhatsApp Alerts', href: '/dashboard/settings/whatsapp', permission: 'settings.notifications' },
       { label: 'Email / SMTP Settings', href: '/dashboard/settings/email', permission: 'settings.notifications' },
       { label: 'Holidays', href: '/dashboard/settings/holidays', permission: 'settings.holidays' },
       { label: 'Portal Notices & Warnings', href: '/dashboard/settings/notices', permission: 'settings.payroll' },

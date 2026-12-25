@@ -2,17 +2,80 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { saveWhatsAppConfig, testWhatsAppMessage } from '@/actions/whatsapp-settings';
+import { saveWhatsAppConfig, testWhatsAppMessage, testEmailAlertMessage } from '@/actions/whatsapp-settings';
 import { WhatsAppSettings } from '@/lib/whatsapp';
-import { MessageSquare, Key, Phone, CheckCircle, Save, Send, Shield, AlertCircle, ToggleLeft, ToggleRight, Globe } from 'lucide-react';
+import type { NotificationChannel, NotificationChannelConfig } from '@/lib/notification-channels';
+import { MessageSquare, Key, Phone, Mail, CheckCircle, Save, Send, Shield, AlertCircle, ToggleLeft, ToggleRight, Globe } from 'lucide-react';
 
-export default function WhatsAppSettingsForm({ initialConfig }: { initialConfig: WhatsAppSettings }) {
+const DEFAULT_CHANNELS: NotificationChannelConfig = {
+  otpChannel: 'EMAIL',
+  attendanceChannel: 'EMAIL',
+  leaveStatusChannel: 'EMAIL',
+  leaveApprovalOtpEmail: '',
+  notifyLoginEmail: true,
+  notifyLogoutEmail: true,
+  notifyLeaveStatusEmail: true,
+};
+
+function ChannelSegment({
+  value,
+  onChange,
+}: {
+  value: NotificationChannel;
+  onChange: (next: NotificationChannel) => void;
+}) {
+  const options: Array<{ key: NotificationChannel; label: string; color: string }> = [
+    { key: 'EMAIL', label: 'Email', color: '#0284c7' },
+    { key: 'WHATSAPP', label: 'WhatsApp', color: '#16a34a' },
+    { key: 'BOTH', label: 'Both', color: '#7c3aed' },
+  ];
+
+  return (
+    <div style={{ display: 'inline-flex', background: 'rgba(15, 23, 42, 0.55)', padding: '3px', borderRadius: '8px', border: '1px solid var(--border-color, rgba(255,255,255,0.1))', gap: '2px' }}>
+      {options.map((opt) => {
+        const active = value === opt.key;
+        return (
+          <button
+            key={opt.key}
+            type="button"
+            onClick={() => onChange(opt.key)}
+            style={{
+              padding: '0.35rem 0.75rem',
+              borderRadius: '6px',
+              border: 'none',
+              cursor: 'pointer',
+              fontSize: '0.78rem',
+              fontWeight: active ? 700 : 500,
+              background: active ? opt.color : 'transparent',
+              color: active ? '#ffffff' : 'var(--text-secondary)',
+              transition: 'all 0.15s ease',
+            }}
+          >
+            {opt.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export default function WhatsAppSettingsForm({
+  initialConfig,
+  initialChannelConfig = DEFAULT_CHANNELS,
+}: {
+  initialConfig: WhatsAppSettings;
+  initialChannelConfig?: NotificationChannelConfig;
+}) {
   const [config, setConfig] = useState<WhatsAppSettings>(initialConfig);
+  const [channels, setChannels] = useState<NotificationChannelConfig>(initialChannelConfig);
   const [saving, setSaving] = useState(false);
   const [testMobile, setTestMobile] = useState('');
+  const [testEmail, setTestEmail] = useState('');
   const [testing, setTesting] = useState(false);
+  const [testingEmail, setTestingEmail] = useState(false);
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [testResult, setTestResult] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [emailTestResult, setEmailTestResult] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [isDirty, setIsDirty] = useState(false);
   const router = useRouter();
 
@@ -44,12 +107,27 @@ export default function WhatsAppSettingsForm({ initialConfig }: { initialConfig:
     }
   };
 
+  const handleChannelChange = (key: 'otpChannel' | 'attendanceChannel' | 'leaveStatusChannel', val: NotificationChannel) => {
+    setChannels((prev) => ({ ...prev, [key]: val }));
+    setIsDirty(true);
+  };
+
+  const handleApplyAllChannel = (mode: NotificationChannel) => {
+    setChannels((prev) => ({
+      ...prev,
+      otpChannel: mode,
+      attendanceChannel: mode,
+      leaveStatusChannel: mode,
+    }));
+    setIsDirty(true);
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     setStatusMessage(null);
 
-    const result = await saveWhatsAppConfig(config);
+    const result = await saveWhatsAppConfig(config, channels);
     if (result.success) {
       setStatusMessage({ type: 'success', text: result.message });
       setIsDirty(false);
@@ -58,6 +136,18 @@ export default function WhatsAppSettingsForm({ initialConfig }: { initialConfig:
       setStatusMessage({ type: 'error', text: result.message });
     }
     setSaving(false);
+  };
+
+  const handleSendTestEmail = async (type: 'LOGIN' | 'LOGOUT' | 'LEAVE' | 'OTP') => {
+    if (!testEmail || !testEmail.includes('@')) {
+      setEmailTestResult({ type: 'error', text: 'Please enter a valid email address for testing.' });
+      return;
+    }
+    setTestingEmail(true);
+    setEmailTestResult(null);
+    const res = await testEmailAlertMessage(testEmail, type);
+    setEmailTestResult({ type: res.success ? 'success' : 'error', text: res.message });
+    setTestingEmail(false);
   };
 
   const handleSendTestType = async (type: 'LOGIN' | 'LOGOUT' | 'LEAVE') => {
@@ -98,6 +188,114 @@ export default function WhatsAppSettingsForm({ initialConfig }: { initialConfig:
       )}
 
       <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+        {/* Delivery Channel Toggle Card (Email vs WhatsApp vs Both) */}
+        <div className="glass-card-static" style={{ border: '1px solid rgba(14, 165, 233, 0.35)', background: 'rgba(14, 165, 233, 0.04)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1rem' }}>
+            <div>
+              <h3 style={{ fontSize: '1.08rem', fontWeight: 700, color: 'var(--text-primary)', margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <Mail size={19} style={{ color: '#0ea5e9' }} />
+                Notification Delivery Channels (Email / WhatsApp Toggle)
+              </h3>
+              <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginTop: '0.2rem', marginBottom: 0 }}>
+                Switch between Email (SMTP), WhatsApp (Gupshup), or Both globally without changing code.
+              </p>
+            </div>
+
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleApplyAllChannel('EMAIL')} style={{ fontSize: '0.75rem', borderColor: '#0284c7', color: '#38bdf8' }}>
+                All Email
+              </button>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleApplyAllChannel('WHATSAPP')} style={{ fontSize: '0.75rem', borderColor: '#16a34a', color: '#4ade80' }}>
+                All WhatsApp
+              </button>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleApplyAllChannel('BOTH')} style={{ fontSize: '0.75rem', borderColor: '#7c3aed', color: '#c4b5fd' }}>
+                All Both
+              </button>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem', padding: '0.7rem 0.9rem', borderRadius: '10px', background: 'rgba(15,23,42,0.35)', border: '1px solid rgba(255,255,255,0.06)' }}>
+              <div>
+                <div style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--text-primary)' }}>OTP Verification Codes</div>
+                <div style={{ fontSize: '0.76rem', color: 'var(--text-tertiary)' }}>Employee Portal login OTP, Leave application OTP, and Leave approval OTP</div>
+              </div>
+              <ChannelSegment value={channels.otpChannel} onChange={(val) => handleChannelChange('otpChannel', val)} />
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem', padding: '0.7rem 0.9rem', borderRadius: '10px', background: 'rgba(15,23,42,0.35)', border: '1px solid rgba(255,255,255,0.06)' }}>
+              <div>
+                <div style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--text-primary)' }}>Login / Logout Attendance Alerts</div>
+                <div style={{ fontSize: '0.76rem', color: 'var(--text-tertiary)' }}>Automatic check-in and check-out alerts from biometric punches</div>
+              </div>
+              <ChannelSegment value={channels.attendanceChannel} onChange={(val) => handleChannelChange('attendanceChannel', val)} />
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem', padding: '0.7rem 0.9rem', borderRadius: '10px', background: 'rgba(15,23,42,0.35)', border: '1px solid rgba(255,255,255,0.06)' }}>
+              <div>
+                <div style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--text-primary)' }}>Leave Status Alerts</div>
+                <div style={{ fontSize: '0.76rem', color: 'var(--text-tertiary)' }}>Approved, Rejected, and Cancelled leave notifications to employees</div>
+              </div>
+              <ChannelSegment value={channels.leaveStatusChannel} onChange={(val) => handleChannelChange('leaveStatusChannel', val)} />
+            </div>
+
+            <div className="form-group" style={{ marginTop: '0.25rem', marginBottom: 0 }}>
+              <label className="form-label">Leave Approval OTP Email (Management Approver)</label>
+              <input
+                type="email"
+                className="form-input"
+                value={channels.leaveApprovalOtpEmail || ''}
+                onChange={(e) => {
+                  setChannels((prev) => ({ ...prev, leaveApprovalOtpEmail: e.target.value }));
+                  setIsDirty(true);
+                }}
+                placeholder="e.g. management@mypainclinicglobal.com (leave blank to use SMTP sender email)"
+              />
+            </div>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', paddingTop: '0.5rem', borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.84rem', color: 'var(--text-primary)' }}>
+                <input
+                  type="checkbox"
+                  checked={channels.notifyLoginEmail}
+                  onChange={(e) => {
+                    setChannels((prev) => ({ ...prev, notifyLoginEmail: e.target.checked }));
+                    setIsDirty(true);
+                  }}
+                  style={{ width: '16px', height: '16px', accentColor: '#0284c7' }}
+                />
+                <span>Email on <strong>Login / Check-in</strong></span>
+              </label>
+
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.84rem', color: 'var(--text-primary)' }}>
+                <input
+                  type="checkbox"
+                  checked={channels.notifyLogoutEmail}
+                  onChange={(e) => {
+                    setChannels((prev) => ({ ...prev, notifyLogoutEmail: e.target.checked }));
+                    setIsDirty(true);
+                  }}
+                  style={{ width: '16px', height: '16px', accentColor: '#0284c7' }}
+                />
+                <span>Email on <strong>Logout / Check-out</strong></span>
+              </label>
+
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.84rem', color: 'var(--text-primary)' }}>
+                <input
+                  type="checkbox"
+                  checked={channels.notifyLeaveStatusEmail}
+                  onChange={(e) => {
+                    setChannels((prev) => ({ ...prev, notifyLeaveStatusEmail: e.target.checked }));
+                    setIsDirty(true);
+                  }}
+                  style={{ width: '16px', height: '16px', accentColor: '#0284c7' }}
+                />
+                <span>Email on <strong>Leave Status</strong></span>
+              </label>
+            </div>
+          </div>
+        </div>
+
         {/* Enable / Disable Switch */}
         <div className="glass-card-static" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <div>
@@ -338,9 +536,62 @@ export default function WhatsAppSettingsForm({ initialConfig }: { initialConfig:
 
         <button type="submit" className="btn btn-primary btn-lg" disabled={saving} style={{ gap: '0.5rem' }}>
           <Save size={18} />
-          {saving ? 'Saving Settings...' : 'Save WhatsApp Settings'}
+          {saving ? 'Saving Settings...' : 'Save Notification Settings'}
         </button>
       </form>
+
+      {/* Test Email Alert Panel */}
+      <div className="glass-card-static" style={{ marginTop: '0.5rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '1rem' }}>
+          <Mail size={18} style={{ color: '#0ea5e9' }} />
+          <h3 style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--text-primary)' }}>Test Email Alerts &amp; OTP</h3>
+        </div>
+
+        <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '1rem' }}>
+          Verify your SMTP email setup by sending a sample <strong>Login</strong>, <strong>Logout</strong>, <strong>Leave Status</strong>, or <strong>OTP</strong> email.
+        </p>
+
+        <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
+          <div style={{ position: 'relative', flex: 1, minWidth: '220px' }}>
+            <Mail size={16} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-tertiary)' }} />
+            <input
+              type="email"
+              className="form-input"
+              style={{ paddingLeft: '2.5rem' }}
+              value={testEmail}
+              onChange={(e) => setTestEmail(e.target.value)}
+              placeholder="Enter email address (e.g. you@gmail.com)"
+            />
+          </div>
+
+          <button type="button" className="btn btn-secondary" onClick={() => handleSendTestEmail('LOGIN')} disabled={testingEmail} style={{ gap: '0.4rem', whiteSpace: 'nowrap' }}>
+            <Send size={15} /> {testingEmail ? 'Sending...' : 'Test Login Email'}
+          </button>
+          <button type="button" className="btn btn-primary" onClick={() => handleSendTestEmail('LOGOUT')} disabled={testingEmail} style={{ gap: '0.4rem', whiteSpace: 'nowrap', background: '#0284c7', borderColor: '#0284c7' }}>
+            <Send size={15} /> {testingEmail ? 'Sending...' : 'Test Logout Email'}
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={() => handleSendTestEmail('LEAVE')} disabled={testingEmail} style={{ gap: '0.4rem', whiteSpace: 'nowrap', color: '#16a34a', borderColor: '#16a34a' }}>
+            <Send size={15} /> {testingEmail ? 'Sending...' : 'Test Leave Email'}
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={() => handleSendTestEmail('OTP')} disabled={testingEmail} style={{ gap: '0.4rem', whiteSpace: 'nowrap', color: '#8b5cf6', borderColor: '#8b5cf6' }}>
+            <Send size={15} /> {testingEmail ? 'Sending...' : 'Test OTP Email'}
+          </button>
+        </div>
+
+        {emailTestResult && (
+          <div style={{
+            marginTop: '1rem',
+            padding: '0.75rem 1rem',
+            borderRadius: '8px',
+            background: emailTestResult.type === 'success' ? 'rgba(34,197,94,0.1)' : 'rgba(239,68,68,0.1)',
+            color: emailTestResult.type === 'success' ? '#22c55e' : '#ef4444',
+            fontSize: '0.85rem',
+            fontWeight: 500,
+          }}>
+            {emailTestResult.text}
+          </div>
+        )}
+      </div>
 
       {/* Test WhatsApp Connection Panel */}
       <div className="glass-card-static" style={{ marginTop: '0.5rem' }}>

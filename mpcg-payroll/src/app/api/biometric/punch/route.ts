@@ -109,7 +109,7 @@ export async function POST(req: NextRequest) {
     // Fetch all employees for fast biometricId matching
     const employees = await prisma.employee.findMany({
       where: { status: 'ACTIVE' },
-      select: { id: true, biometricId: true, employeeId: true, name: true, mobile: true, shiftStartTime: true, shiftEndTime: true, standardWorkingHours: true },
+      select: { id: true, biometricId: true, employeeId: true, name: true, mobile: true, email: true, shiftStartTime: true, shiftEndTime: true, standardWorkingHours: true },
     });
 
     const biometricMap = new Map<string, typeof employees[0]>();
@@ -401,11 +401,12 @@ export async function POST(req: NextRequest) {
         const minsAgo = !isNaN(punchDate.getTime()) ? (nowMs - punchDate.getTime()) / (1000 * 60) : 0;
         const isLivePunch = minsAgo >= -5 && minsAgo <= 15;
 
-        if (employee.mobile && isLivePunch) {
+        if ((employee.mobile || employee.email) && isLivePunch) {
           if (isNewLogin && firstIn) {
             const alertRes = await sendAttendanceWhatsAppNotification({
               employeeName: employee.name,
-              mobile: employee.mobile,
+              mobile: employee.mobile || '',
+              email: employee.email,
               type: 'LOGIN',
               dateStr: dateFormatted,
               timeStr: formatTime12(firstIn),
@@ -416,7 +417,8 @@ export async function POST(req: NextRequest) {
           } else if (isNewLogout && lastOut) {
             const alertRes = await sendAttendanceWhatsAppNotification({
               employeeName: employee.name,
-              mobile: employee.mobile,
+              mobile: employee.mobile || '',
+              email: employee.email,
               type: 'LOGOUT',
               dateStr: dateFormatted,
               timeStr: formatTime12(lastOut),

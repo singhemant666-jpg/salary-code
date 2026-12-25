@@ -148,8 +148,8 @@ export default function SettingsPage() {
               💬
             </div>
             <div>
-              <div style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: '0.95rem' }}>WhatsApp Gateway</div>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Slip Dispatch Config</div>
+              <div style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: '0.95rem' }}>Email &amp; WhatsApp Alerts</div>
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>OTP, Login &amp; Leave Channels</div>
             </div>
           </div>
         </a>
@@ -434,7 +434,7 @@ export default function SettingsPage() {
             🔐 Leave Approval OTP Verification Number
           </h3>
           <div className="form-group" style={{ maxWidth: '400px' }}>
-            <label className="form-label" style={{ color: '#06b6d4' }}>Approver Mobile Number (WhatsApp OTP)</label>
+            <label className="form-label" style={{ color: '#06b6d4' }}>Approver Mobile Number (for WhatsApp OTP mode)</label>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
               <span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>+91</span>
               <input
@@ -446,7 +446,7 @@ export default function SettingsPage() {
                 onChange={e => setSettings({...settings, leave_approval_otp_phone: e.target.value.replace(/\D/g, '')} as any)}
               />
             </div>
-            <span className="form-hint">6-digit OTP will be sent to this WhatsApp mobile number to authorize leave approvals. You can update this number at any time.</span>
+            <span className="form-hint">Used when WhatsApp OTP is enabled under Email &amp; WhatsApp Alerts. For Email OTP, set the approver email in Email &amp; WhatsApp Alerts settings.</span>
           </div>
         </div>
 

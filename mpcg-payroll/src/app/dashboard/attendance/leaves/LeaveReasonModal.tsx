@@ -70,7 +70,7 @@ export default function LeaveReasonModal({ leave }: LeaveReasonModalProps) {
     setLoading(false);
     if (res.success) {
       if (res.whatsappUrl && !res.whatsappSent) {
-        if (confirm(`Leave ${newStatus.toLowerCase()}! Would you like to open WhatsApp to notify the employee?`)) {
+        if (confirm(`Leave ${newStatus.toLowerCase()}! Automatic alert was not sent — open WhatsApp Web to notify the employee manually?`)) {
           window.open(res.whatsappUrl, '_blank');
         }
       } else {

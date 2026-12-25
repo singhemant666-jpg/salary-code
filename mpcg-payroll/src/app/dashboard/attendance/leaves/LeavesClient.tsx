@@ -511,6 +511,38 @@ export default function LeavesClient({ initialLeaves, employees }: LeavesClientP
 
   // Sorted leaves
   const sortedLeaves = useMemo(() => {
+    const todayIst = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }); // YYYY-MM-DD
+    const currentYM = todayIst.slice(0, 7); // YYYY-MM
+
+    const compareRunningAndUpcoming = (a: LeaveItem, b: LeaveItem): number => {
+      const getBucket = (l: LeaveItem): number => {
+        const from = l.fromDateRaw || '';
+        const to = l.toDateRaw || from;
+        const ym = from.slice(0, 7);
+        if (ym === currentYM && to >= todayIst) return 0; // Running / upcoming in current month
+        if (ym > currentYM) return 1;                     // Nearest upcoming future months
+        if (ym === currentYM) return 2;                   // Earlier days of current month
+        return 3;                                         // Past months (newest first)
+      };
+
+      const bucketA = getBucket(a);
+      const bucketB = getBucket(b);
+      if (bucketA !== bucketB) return bucketA - bucketB;
+
+      if (bucketA === 0 || bucketA === 1) {
+        // Running & future months: soonest date first (Dec -> Jan -> Feb -> Mar)
+        const dateCmp = (a.fromDateRaw || '').localeCompare(b.fromDateRaw || '');
+        if (dateCmp !== 0) return dateCmp;
+      } else {
+        // Earlier current month & past months: most recent first (Nov -> Oct -> Sep)
+        const dateCmp = (b.fromDateRaw || '').localeCompare(a.fromDateRaw || '');
+        if (dateCmp !== 0) return dateCmp;
+      }
+
+      // Tie-breaker: most recently applied first
+      return (b.createdAt || '').localeCompare(a.createdAt || '');
+    };
+
     return [...filteredLeaves].sort((a, b) => {
       if (sortBy === 'PENDING_FIRST') {
         const getPriority = (l: LeaveItem) => {
@@ -522,7 +554,10 @@ export default function LeavesClient({ initialLeaves, employees }: LeavesClientP
         };
         const diff = getPriority(a) - getPriority(b);
         if (diff !== 0) return diff;
-        return b.fromDateRaw.localeCompare(a.fromDateRaw);
+        return compareRunningAndUpcoming(a, b);
+      }
+      if (sortBy === 'UPCOMING_FIRST') {
+        return compareRunningAndUpcoming(a, b);
       }
       if (sortBy === 'DATE_DESC') {
         return b.fromDateRaw.localeCompare(a.fromDateRaw);
@@ -1890,8 +1925,9 @@ export default function LeavesClient({ initialLeaves, employees }: LeavesClientP
               }}
               title="Organize list order"
             >
-              <option value="PENDING_FIRST">⚡ Pending Action First</option>
-              <option value="DATE_DESC">📅 Leave Date: Newest First</option>
+              <option value="PENDING_FIRST">⚡ Pending First (Running &amp; Upcoming)</option>
+              <option value="UPCOMING_FIRST">📅 Running &amp; Upcoming Month First</option>
+              <option value="DATE_DESC">📅 Leave Date: Furthest / Newest First</option>
               <option value="DATE_ASC">📅 Leave Date: Oldest First</option>
               <option value="APPLIED_DESC">🕒 Applied Date: Newest First</option>
               <option value="APPLIED_ASC">🕒 Applied Date: Oldest First</option>

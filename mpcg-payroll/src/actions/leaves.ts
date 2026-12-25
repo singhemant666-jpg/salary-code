@@ -4,6 +4,14 @@ import { ensureDatabaseSchemaSynced } from '@/lib/db-auto-migrate';
 import { prisma } from '@/lib/prisma';
 import { auth } from '@/lib/auth';
 import { getCachedPayrollSetting, invalidatePayrollSettingCache } from '@/lib/settings-cache';
+import { sendOtpEmail, getSMTPSettings } from '@/lib/email';
+import {
+  getNotificationChannelConfig,
+  channelUsesEmail,
+  channelUsesWhatsApp,
+  maskEmail,
+  type NotificationChannel,
+} from '@/lib/notification-channels';
 import { revalidatePath } from 'next/cache';
 import type { ActionResult } from '@/types';
 import { calculateEmployeePayrollInternal } from '@/actions/payroll';
@@ -23,50 +31,98 @@ import { otpMap } from '@/lib/otpStore';
 import { hasPermission } from '@/lib/permissions';
 
 /**
- * Send WhatsApp OTP for Employee Verification
+ * Send OTP for Employee Leave Verification (Email, WhatsApp, or Both per channel settings)
  */
 export async function sendLeaveWhatsAppOTP(
   employeeId: string,
   mobileNumber: string
-): Promise<ActionResult & { demoOtp?: string }> {
-  if (!employeeId || !mobileNumber) {
-    return { success: false, message: 'Employee profile and mobile number are required.' };
+): Promise<ActionResult & { demoOtp?: string; channelUsed?: NotificationChannel; targetEmail?: string }> {
+  if (!employeeId) {
+    return { success: false, message: 'Employee profile is required.' };
   }
 
-  const cleanMobile = mobileNumber.replace(/\D/g, '');
-  if (cleanMobile.length < 10) {
+  const [channelConfig, settings, emp] = await Promise.all([
+    getNotificationChannelConfig(),
+    getWhatsAppSettings(),
+    prisma.employee.findUnique({
+      where: { id: employeeId },
+      select: { name: true, mobile: true, email: true },
+    }),
+  ]);
+
+  const useEmail = channelUsesEmail(channelConfig.otpChannel);
+  const useWhatsApp = channelUsesWhatsApp(channelConfig.otpChannel);
+
+  const cleanMobile = (mobileNumber || emp?.mobile || '').replace(/\D/g, '');
+  const hasValidMobile = cleanMobile.length >= 10;
+  const empEmail = emp?.email?.trim() || '';
+  const hasValidEmail = empEmail.includes('@');
+
+  if (channelConfig.otpChannel === 'EMAIL' && !hasValidEmail) {
+    return { success: false, message: 'No email address found on your employee profile. Please ask Management to update it.' };
+  }
+  if (channelConfig.otpChannel === 'WHATSAPP' && !hasValidMobile) {
     return { success: false, message: 'Invalid mobile number format. 10 digits required.' };
+  }
+  if (!hasValidEmail && !hasValidMobile) {
+    return { success: false, message: 'Neither email nor mobile number found on employee profile.' };
   }
 
   const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
   const expiresAt = Date.now() + 10 * 60 * 1000; // 10 minutes valid
 
-  otpMap.set(cleanMobile, { otp: otpCode, expiresAt });
+  if (hasValidMobile) otpMap.set(cleanMobile, { otp: otpCode, expiresAt });
   otpMap.set(employeeId, { otp: otpCode, expiresAt });
 
-  const messageText = `MY PAIN CLINIC GLOBAL\n\nYour WhatsApp OTP for Employee Leave Verification is: ${otpCode}\n\nThis OTP is valid for 10 minutes. Do not share it with anyone.`;
+  const sentParts: string[] = [];
+  const errParts: string[] = [];
+  const tasks: Promise<void>[] = [];
 
-  const settings = await getWhatsAppSettings();
-
-  let waRes;
-  if (settings.useTemplate && settings.templateIdOtp) {
-    waRes = await sendGupshupTemplate(cleanMobile, settings.templateIdOtp, [otpCode]);
-  } else {
-    waRes = await sendGupshupWhatsApp(cleanMobile, messageText);
+  if (useEmail && hasValidEmail) {
+    tasks.push(
+      sendOtpEmail({
+        to: empEmail,
+        recipientName: emp?.name || 'Employee',
+        otpCode,
+        purpose: 'LEAVE_VERIFICATION',
+      }).then((res) => {
+        if (res.success) sentParts.push(`Email (${maskEmail(empEmail)})`);
+        else errParts.push(`Email: ${res.message}`);
+      })
+    );
   }
 
-  if (waRes.success) {
+  if (useWhatsApp && hasValidMobile) {
+    const messageText = `MY PAIN CLINIC GLOBAL\n\nYour WhatsApp OTP for Employee Leave Verification is: ${otpCode}\n\nThis OTP is valid for 10 minutes. Do not share it with anyone.`;
+    tasks.push(
+      (async () => {
+        const waRes = settings.useTemplate && settings.templateIdOtp
+          ? await sendGupshupTemplate(cleanMobile, settings.templateIdOtp, [otpCode], undefined, settings)
+          : await sendGupshupWhatsApp(cleanMobile, messageText, settings);
+        if (waRes.success) sentParts.push(`WhatsApp (+91 ${cleanMobile.slice(-10)})`);
+        else errParts.push(`WhatsApp: ${waRes.message}`);
+      })()
+    );
+  }
+
+  await Promise.all(tasks);
+
+  if (sentParts.length > 0) {
     return {
       success: true,
-      message: `WhatsApp OTP sent successfully to registered profile number (+91 ${cleanMobile.slice(-10)}).`,
-    };
-  } else {
-    return {
-      success: true,
-      message: `WhatsApp status: ${waRes.message}. (For Testing, your OTP is: ${otpCode})`,
-      demoOtp: otpCode,
+      message: `OTP sent successfully via ${sentParts.join(' & ')}.`,
+      channelUsed: channelConfig.otpChannel,
+      targetEmail: hasValidEmail ? maskEmail(empEmail) : undefined,
     };
   }
+
+  return {
+    success: true,
+    message: `Delivery notice: ${errParts.join(' | ')}. (For Testing, your OTP is: ${otpCode})`,
+    demoOtp: otpCode,
+    channelUsed: channelConfig.otpChannel,
+    targetEmail: hasValidEmail ? maskEmail(empEmail) : undefined,
+  };
 }
 
 /**
@@ -84,13 +140,13 @@ export async function verifyLeaveWhatsAppOTP(
   const record = otpMap.get(cleanKey) || otpMap.get(mobileOrEmpId.trim());
 
   if (!record) {
-    return { success: false, message: 'No OTP requested for this profile or number. Please click Send WhatsApp OTP.' };
+    return { success: false, message: 'No OTP requested for this profile or number. Please request an OTP first.' };
   }
 
   if (Date.now() > record.expiresAt) {
     otpMap.delete(cleanKey);
     otpMap.delete(mobileOrEmpId.trim());
-    return { success: false, message: 'OTP has expired. Please request a new WhatsApp OTP.' };
+    return { success: false, message: 'OTP has expired. Please request a new OTP.' };
   }
 
   if (record.otp !== enteredOtp.trim()) {
@@ -102,7 +158,7 @@ export async function verifyLeaveWhatsAppOTP(
 
   return {
     success: true,
-    message: 'WhatsApp OTP verified successfully!',
+    message: 'OTP verified successfully!',
   };
 }
 
@@ -305,6 +361,29 @@ export async function getLeaveApprovalOtpPhone(): Promise<string> {
   }
 }
 
+export async function getLeaveApprovalOtpConfig(): Promise<{
+  otpChannel: NotificationChannel;
+  phone: string;
+  email: string;
+}> {
+  const [phone, channelConfig, smtpSettings] = await Promise.all([
+    getLeaveApprovalOtpPhone(),
+    getNotificationChannelConfig(),
+    getSMTPSettings(),
+  ]);
+  const email = (
+    channelConfig.leaveApprovalOtpEmail ||
+    smtpSettings.fromEmail ||
+    smtpSettings.user ||
+    ''
+  ).trim();
+  return {
+    otpChannel: channelConfig.otpChannel,
+    phone,
+    email,
+  };
+}
+
 /**
  * Update phone number configured for leave approval OTP verification
  */
@@ -333,31 +412,45 @@ export async function updateLeaveApprovalOtpPhone(newPhone: string): Promise<Act
 }
 
 /**
- * Send WhatsApp OTP to approver phone (e.g. 9967904923) before leave approval
+ * Send Leave Approval OTP to approver (Email, WhatsApp, or Both per channel settings)
  */
 export async function sendLeaveApprovalOTP(
   leaveId: string
-): Promise<ActionResult & { demoOtp?: string; targetPhone?: string }> {
+): Promise<ActionResult & { demoOtp?: string; targetPhone?: string; targetEmail?: string; channelUsed?: NotificationChannel }> {
   const session = await auth();
   if (!session?.user) return { success: false, message: 'Unauthorized' };
   if (!hasPermission(session.user, 'attendance.leaves')) {
     return { success: false, message: 'Permission denied: Leave approval access required.' };
   }
 
-  const leave = await prisma.leave.findUnique({
-    where: { id: leaveId },
-    include: { employee: true },
-  });
+  const [leave, phone, channelConfig, smtpSettings, waSettings] = await Promise.all([
+    prisma.leave.findUnique({
+      where: { id: leaveId },
+      include: { employee: true },
+    }),
+    getLeaveApprovalOtpPhone(),
+    getNotificationChannelConfig(),
+    getSMTPSettings(),
+    getWhatsAppSettings(),
+  ]);
   if (!leave) return { success: false, message: 'Leave record not found' };
 
-  const phone = await getLeaveApprovalOtpPhone();
   const cleanMobile = phone.replace(/\D/g, '').slice(-10);
+  const approverEmail = (
+    channelConfig.leaveApprovalOtpEmail ||
+    smtpSettings.fromEmail ||
+    smtpSettings.user ||
+    ''
+  ).trim();
+
+  const useEmail = channelUsesEmail(channelConfig.otpChannel);
+  const useWhatsApp = channelUsesWhatsApp(channelConfig.otpChannel);
 
   const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
   const expiresAt = Date.now() + 10 * 60 * 1000; // 10 minutes valid
 
   otpMap.set(`leave_approval_${leaveId}`, { otp: otpCode, expiresAt });
-  otpMap.set(`leave_approval_${cleanMobile}`, { otp: otpCode, expiresAt });
+  if (cleanMobile) otpMap.set(`leave_approval_${cleanMobile}`, { otp: otpCode, expiresAt });
 
   const fromDateStr = leave.fromDate.toLocaleDateString('en-IN', {
     day: '2-digit',
@@ -373,39 +466,66 @@ export async function sendLeaveApprovalOTP(
   });
 
   const dateSpan = fromDateStr !== toDateStr ? ` to ${toDateStr}` : '';
+  const detailsText = `Approving leave for ${leave.employee.name} (${leave.employee.employeeId}) · Dates: ${fromDateStr}${dateSpan}`;
   const messageText = `MY PAIN CLINIC GLOBAL - LEAVE APPROVAL VERIFICATION\n\nYour OTP to approve leave for ${leave.employee.name} (${leave.employee.employeeId})\nDates: ${fromDateStr}${dateSpan}\n\nOTP Code: ${otpCode}\n\nValid for 10 minutes. Do not share with anyone.`;
 
-  try {
-    const settings = await getWhatsAppSettings();
-    let waRes;
-    if (settings.useTemplate && settings.templateIdOtp) {
-      waRes = await sendGupshupTemplate(cleanMobile, settings.templateIdOtp, [otpCode]);
-    } else {
-      waRes = await sendGupshupWhatsApp(cleanMobile, messageText);
-    }
+  const sentParts: string[] = [];
+  const errParts: string[] = [];
+  const tasks: Promise<void>[] = [];
 
-    if (waRes.success) {
-      return {
-        success: true,
-        message: `WhatsApp OTP sent successfully to approver (+91 ${cleanMobile}).`,
-        targetPhone: cleanMobile,
-      };
-    } else {
-      return {
-        success: true,
-        message: `WhatsApp status: ${waRes.message}. (For Testing, OTP is: ${otpCode})`,
-        demoOtp: otpCode,
-        targetPhone: cleanMobile,
-      };
-    }
-  } catch (err: any) {
+  if (useEmail && approverEmail.includes('@')) {
+    tasks.push(
+      sendOtpEmail({
+        to: approverEmail,
+        recipientName: 'Management',
+        otpCode,
+        purpose: 'LEAVE_APPROVAL',
+        details: detailsText,
+      }).then((res) => {
+        if (res.success) sentParts.push(`Email (${approverEmail})`);
+        else errParts.push(`Email: ${res.message}`);
+      })
+    );
+  } else if (useEmail) {
+    errParts.push('Approver email not configured');
+  }
+
+  if (useWhatsApp && cleanMobile.length >= 10) {
+    tasks.push(
+      (async () => {
+        try {
+          const waRes = waSettings.useTemplate && waSettings.templateIdOtp
+            ? await sendGupshupTemplate(cleanMobile, waSettings.templateIdOtp, [otpCode], undefined, waSettings)
+            : await sendGupshupWhatsApp(cleanMobile, messageText, waSettings);
+          if (waRes.success) sentParts.push(`WhatsApp (+91 ${cleanMobile})`);
+          else errParts.push(`WhatsApp: ${waRes.message}`);
+        } catch (err: any) {
+          errParts.push(`WhatsApp: ${err.message}`);
+        }
+      })()
+    );
+  }
+
+  await Promise.all(tasks);
+
+  if (sentParts.length > 0) {
     return {
       success: true,
-      message: `WhatsApp status: ${err.message}. (For Testing, OTP is: ${otpCode})`,
-      demoOtp: otpCode,
+      message: `Approval OTP sent successfully via ${sentParts.join(' & ')}.`,
       targetPhone: cleanMobile,
+      targetEmail: approverEmail || undefined,
+      channelUsed: channelConfig.otpChannel,
     };
   }
+
+  return {
+    success: true,
+    message: `Delivery status: ${errParts.join(' | ')}. (For Testing, OTP is: ${otpCode})`,
+    demoOtp: otpCode,
+    targetPhone: cleanMobile,
+    targetEmail: approverEmail || undefined,
+    channelUsed: channelConfig.otpChannel,
+  };
 }
 
 /**
@@ -488,7 +608,7 @@ export async function updateLeaveStatus(
     if (!record) {
       return {
         success: false,
-        message: 'No active approval OTP found. Please click "Send WhatsApp OTP" first.',
+        message: 'No active approval OTP found. Please click "Send Approval OTP" first.',
       };
     }
 
@@ -564,7 +684,7 @@ export async function updateLeaveStatus(
     let waSent = false;
     let waUrl: string | undefined;
 
-    if (targetMobile) {
+    if (targetMobile || leave.employee.email) {
       try {
         const fromDateStr = updatedLeave.fromDate.toLocaleDateString('en-IN', {
           day: '2-digit',
@@ -581,7 +701,8 @@ export async function updateLeaveStatus(
 
         const waRes = await sendLeaveWhatsAppNotification({
           employeeName: leave.employee.name,
-          mobile: targetMobile,
+          mobile: targetMobile || '',
+          email: leave.employee.email,
           status: newStatus,
           leaveType: updatedLeave.leaveType,
           fromDateStr,
@@ -596,12 +717,12 @@ export async function updateLeaveStatus(
         waSent = Boolean(waRes.success);
         waUrl = waRes.whatsappUrl;
       } catch (waErr) {
-        console.warn('Failed to send leave status WhatsApp notification:', waErr);
+        console.warn('Failed to send leave status notification:', waErr);
       }
     }
 
     const waSuffix = waSent
-      ? ' (WhatsApp alert sent! 📱)'
+      ? ' (Alert sent!)'
       : waUrl
         ? ' (WhatsApp link ready)'
         : '';
@@ -632,9 +753,9 @@ export async function sendLeaveWhatsAppNotificationManually(
 
     if (!leave) return { success: false, message: 'Leave record not found' };
 
-    const targetMobile = leave.mobileNumber || leave.employee.mobile;
-    if (!targetMobile) {
-      return { success: false, message: 'Employee has no registered mobile number' };
+    const targetMobile = leave.mobileNumber || leave.employee.mobile || '';
+    if (!targetMobile && !leave.employee.email) {
+      return { success: false, message: 'Employee has no registered mobile number or email address' };
     }
 
     const fromDateStr = leave.fromDate.toLocaleDateString('en-IN', {
@@ -653,6 +774,7 @@ export async function sendLeaveWhatsAppNotificationManually(
     const waRes = await sendLeaveWhatsAppNotification({
       employeeName: leave.employee.name,
       mobile: targetMobile,
+      email: leave.employee.email,
       status: leave.status as any,
       leaveType: leave.leaveType,
       fromDateStr,
@@ -667,14 +789,14 @@ export async function sendLeaveWhatsAppNotificationManually(
     if (waRes.success) {
       return {
         success: true,
-        message: `WhatsApp message sent successfully to +91 ${targetMobile.slice(-10)}!`,
+        message: waRes.message || 'Leave notification sent successfully!',
         whatsappSent: true,
         whatsappUrl: waRes.whatsappUrl,
       };
     } else {
       return {
         success: true,
-        message: waRes.message || 'WhatsApp message generated.',
+        message: waRes.message || 'Notification link generated.',
         whatsappSent: false,
         whatsappUrl: waRes.whatsappUrl,
       };

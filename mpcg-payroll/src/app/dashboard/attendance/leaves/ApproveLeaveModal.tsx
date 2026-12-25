@@ -5,10 +5,11 @@ import { createPortal } from 'react-dom';
 import {
   updateLeaveStatus,
   sendLeaveApprovalOTP,
-  getLeaveApprovalOtpPhone,
+  getLeaveApprovalOtpConfig,
   updateLeaveApprovalOtpPhone,
   checkLeaveClashes,
 } from '@/actions/leaves';
+import type { NotificationChannel } from '@/lib/notification-channels';
 import {
   Check,
   X,
@@ -70,6 +71,8 @@ export default function ApproveLeaveModal({
   const [checkingClashes, setCheckingClashes] = useState(false);
 
   // OTP Verification State
+  const [otpChannel, setOtpChannel] = useState<NotificationChannel>('EMAIL');
+  const [approverEmail, setApproverEmail] = useState('');
   const [approverPhone, setApproverPhone] = useState('9967904923');
   const [isEditingPhone, setIsEditingPhone] = useState(false);
   const [phoneInput, setPhoneInput] = useState('9967904923');
@@ -80,6 +83,7 @@ export default function ApproveLeaveModal({
   const [otpLoading, setOtpLoading] = useState(false);
   const [otpMessage, setOtpMessage] = useState('');
   const [demoOtp, setDemoOtp] = useState('');
+  const [otpTargetInfo, setOtpTargetInfo] = useState('');
   const [countdown, setCountdown] = useState(0);
 
   useEffect(() => {
@@ -99,9 +103,11 @@ export default function ApproveLeaveModal({
       setCountdown(0);
       setIsEditingPhone(false);
 
-      getLeaveApprovalOtpPhone().then((p) => {
-        setApproverPhone(p);
-        setPhoneInput(p);
+      getLeaveApprovalOtpConfig().then((cfg) => {
+        setOtpChannel(cfg.otpChannel);
+        setApproverPhone(cfg.phone);
+        setPhoneInput(cfg.phone);
+        setApproverEmail(cfg.email);
       });
 
       // Fetch fresh clashes for applied dates
@@ -172,8 +178,19 @@ export default function ApproveLeaveModal({
     try {
       const res = await sendLeaveApprovalOTP(leave.id);
       setOtpLoading(false);
+      if (!res.success) {
+        setOtpMessage(res.message);
+        return;
+      }
       setOtpSent(true);
       setOtpMessage(res.message);
+      if (res.channelUsed === 'EMAIL' && res.targetEmail) {
+        setOtpTargetInfo(res.targetEmail);
+      } else if (res.channelUsed === 'BOTH') {
+        setOtpTargetInfo([res.targetEmail, res.targetPhone ? `+91 ${res.targetPhone}` : ''].filter(Boolean).join(' & '));
+      } else if (res.targetPhone) {
+        setOtpTargetInfo(`+91 ${res.targetPhone}`);
+      }
       if (res.demoOtp) {
         setDemoOtp(res.demoOtp);
       }
@@ -187,12 +204,12 @@ export default function ApproveLeaveModal({
   // Handle Final Confirmation with OTP
   const handleConfirm = async () => {
     if (!otpSent) {
-      alert('Please click "Send WhatsApp OTP" first to receive your verification code.');
+      alert('Please click "Send Approval OTP" first to receive your verification code.');
       return;
     }
 
     if (!otp.trim() || otp.trim().length < 6) {
-      alert('Please enter the 6-digit OTP code sent to +' + approverPhone);
+      alert(`Please enter the 6-digit OTP code sent to ${otpTargetInfo || `+91 ${approverPhone}`}`);
       return;
     }
 
@@ -217,7 +234,7 @@ export default function ApproveLeaveModal({
 
     if (res.success) {
       if (res.whatsappUrl && !res.whatsappSent) {
-        if (confirm('Leave application approved! Open WhatsApp to send confirmation to the employee?')) {
+        if (confirm('Leave application approved! Automatic notification was not sent — open WhatsApp Web to notify the employee manually?')) {
           window.open(res.whatsappUrl, '_blank');
         }
       } else {
@@ -599,7 +616,14 @@ export default function ApproveLeaveModal({
                 </span>
               </div>
 
-              {/* Configured Approver Phone Number Display & Edit */}
+              {/* Show configured Approver Email in EMAIL mode; Phone editor in WHATSAPP / BOTH modes */}
+              {otpChannel === 'EMAIL' ? (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#06b6d4' }}>
+                    {approverEmail || 'SMTP Email'}
+                  </span>
+                </div>
+              ) : (
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                 <Phone size={13} style={{ color: '#06b6d4' }} />
                 {!isEditingPhone ? (
@@ -655,10 +679,17 @@ export default function ApproveLeaveModal({
                   </div>
                 )}
               </div>
+              )}
             </div>
 
             <p style={{ margin: 0, fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
-              A 6-digit WhatsApp OTP is sent to <strong>+91 {approverPhone}</strong> to securely authorize this leave approval.
+              {otpChannel === 'EMAIL' ? (
+                <>A 6-digit <strong>Email OTP</strong> is sent to <strong>{approverEmail || 'your configured SMTP email'}</strong> to authorize this leave approval.</>
+              ) : otpChannel === 'BOTH' ? (
+                <>A 6-digit OTP is sent via <strong>Email ({approverEmail || 'SMTP email'})</strong> &amp; <strong>WhatsApp (+91 {approverPhone})</strong> to authorize this leave approval.</>
+              ) : (
+                <>A 6-digit <strong>WhatsApp OTP</strong> is sent to <strong>+91 {approverPhone}</strong> to authorize this leave approval.</>
+              )}
             </p>
 
             {/* Send OTP button & Inputs */}
@@ -677,11 +708,17 @@ export default function ApproveLeaveModal({
                   gap: '0.5rem',
                   fontSize: '0.85rem',
                   fontWeight: 700,
-                  background: '#0891b2',
+                  background: otpChannel === 'WHATSAPP' ? '#16a34a' : '#0891b2',
                 }}
               >
                 {otpLoading ? <RefreshCw size={15} className="animate-spin" /> : <Send size={15} />}
-                {otpLoading ? 'Sending WhatsApp OTP...' : `Send WhatsApp OTP to +91 ${approverPhone}`}
+                {otpLoading
+                  ? 'Sending Approval OTP...'
+                  : otpChannel === 'EMAIL'
+                  ? `Send Email OTP${approverEmail ? ` to ${approverEmail}` : ''}`
+                  : otpChannel === 'BOTH'
+                  ? 'Send Email & WhatsApp OTP'
+                  : `Send WhatsApp OTP to +91 ${approverPhone}`}
               </button>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>

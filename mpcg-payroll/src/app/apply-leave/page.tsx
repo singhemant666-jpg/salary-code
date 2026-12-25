@@ -1,28 +1,43 @@
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+
 import { prisma } from '@/lib/prisma';
+import { getNotificationChannelConfig, maskEmail } from '@/lib/notification-channels';
 import ApplyLeaveClientForm from '@/app/apply-leave/ApplyLeaveClientForm';
 import { MpcgBrandMark } from '@/components/brand/MpcgLogo';
 
 export const metadata = {
   title: 'Employee Portal | Apply Leave & Shift Timing Override',
-  description: 'Online Employee Portal for Leave Applications and Shift Timing Overrides with WhatsApp Verification',
+  description: 'Online Employee Portal for Leave Applications and Shift Timing Overrides with Email or WhatsApp Verification',
 };
 
 export default async function ApplyLeavePage() {
   let employees: any[] = [];
+  let otpChannel: 'EMAIL' | 'WHATSAPP' | 'BOTH' = 'EMAIL';
   try {
-    employees = await prisma.employee.findMany({
-      where: { status: 'ACTIVE' },
-      select: {
-        id: true,
-        name: true,
-        employeeId: true,
-        mobile: true,
-        department: true,
-        designation: true,
-        suddenLeavePenalty: true,
-      },
-      orderBy: { name: 'asc' },
-    });
+    const [rawEmployees, channelConfig] = await Promise.all([
+      prisma.employee.findMany({
+        where: { status: 'ACTIVE' },
+        select: {
+          id: true,
+          name: true,
+          employeeId: true,
+          mobile: true,
+          email: true,
+          department: true,
+          designation: true,
+          suddenLeavePenalty: true,
+        },
+        orderBy: { name: 'asc' },
+      }),
+      getNotificationChannelConfig(),
+    ]);
+    otpChannel = channelConfig.otpChannel;
+    // Mask email so raw employee email addresses are not exposed in public page HTML
+    employees = rawEmployees.map(({ email, ...rest }) => ({
+      ...rest,
+      maskedEmail: email && email.includes('@') ? maskEmail(email) : null,
+    }));
   } catch (err) {
     console.error('Failed to load active employees for leave portal:', err);
   }
@@ -126,7 +141,7 @@ export default async function ApplyLeavePage() {
           </div>
         </header>
 
-        <ApplyLeaveClientForm employees={employees} />
+        <ApplyLeaveClientForm employees={employees} otpChannel={otpChannel} />
       </div>
     </main>
   );
