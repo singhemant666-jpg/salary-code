@@ -49,6 +49,16 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   devIndicators: false,
   allowedDevOrigins: allowedOriginsList,
+  serverExternalPackages: [
+    '@prisma/client',
+    'prisma',
+    '@react-pdf/renderer',
+    '@aws-sdk/client-s3',
+    '@aws-sdk/s3-request-presigner',
+    'nodemailer',
+    'xlsx',
+    'bcryptjs',
+  ],
   typescript: {
     // Avoid double-checking TypeScript in worker to conserve CPU and RAM on cloud instances
     ignoreBuildErrors: true,
